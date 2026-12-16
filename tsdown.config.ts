@@ -1,10 +1,11 @@
-import { defineConfig } from 'tsdown'
-import { StaleGuardRecorder } from 'tsdown-stale-guard'
+import { defineConfig } from 'tsdown';
+import { StaleGuardRecorder } from 'tsdown-stale-guard';
 
 export default defineConfig({
   entry: {
     index: 'src/index.ts',
     lipsync: 'src/lipsync.ts',
+    rig: 'src/rig.ts',
     tracking: 'src/tracking.ts',
   },
   platform: 'browser',
@@ -17,7 +18,5 @@ export default defineConfig({
     neverBundle: ['@mediapipe/tasks-vision', 'pinyin-pro'],
   },
   publint: true,
-  plugins: [
-    StaleGuardRecorder(),
-  ],
-})
+  plugins: [StaleGuardRecorder()],
+});

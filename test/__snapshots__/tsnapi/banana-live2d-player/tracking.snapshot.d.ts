@@ -21,14 +21,14 @@ export interface ArkitMouthCheekOutput {
   eyeRSmile: number;
 }
 export interface DockActiveTelemetryInput {
-  trackingSource: TrackingSource$1;
+  trackingSource: TrackingSource;
   cameraActive: boolean;
   iphoneConnected: boolean;
   iphoneReceiving: boolean;
   telemetryActive: boolean;
 }
 export interface EffectiveTrackingSourceInput {
-  trackingSource: TrackingSource$1;
+  trackingSource: TrackingSource;
   isMobile: boolean;
   isObsMode: boolean;
 }
@@ -86,7 +86,7 @@ export interface GyroTiltAngles {
   rollDeg: number;
 }
 export interface InitialTrackingSourceInput {
-  querySource: TrackingSource$1 | null;
+  querySource: TrackingSource | null;
   obsMode: boolean;
   isMobile: boolean;
   savedSource: string | null;
@@ -163,7 +163,7 @@ export interface IPhoneRawPacket {
 export interface IphoneStatusAutoModeInput {
   isObsMode: boolean;
   petOpen: boolean;
-  effectiveSource: TrackingSource$1;
+  effectiveSource: TrackingSource;
   trackingMode: TrackingMode;
   receiving: boolean;
   wasIphoneReceiving: boolean;
@@ -194,7 +194,7 @@ export interface StorageLike {
   setItem(_: string, _: string): void;
 }
 export interface TrackingSourceSwitchInput {
-  nextSource: TrackingSource$1;
+  nextSource: TrackingSource;
   webcamRunning: boolean;
   webcamStarting: boolean;
   iphoneConnected: boolean;
@@ -229,7 +229,6 @@ export type GyroStartResult = {
   ok: false;
   reason: 'insecure_context' | 'unsupported' | 'denied';
 };
-export type TrackingSource = 'iphone' | 'webcam';
 // #endregion
 
 // #region Classes
@@ -346,7 +345,7 @@ export declare function computeArkitMouthCheekParams(_: ArkitMouthCheekInput): A
 export declare function computeEyeAndGazeParams(_: EyeGazeRawInput): EyeGazeOutput;
 export declare function computeGravityTiltFromAccel(_: number | null | undefined, _: number | null | undefined, _: number | null | undefined): GyroTiltAngles | null;
 export declare function evaluateIphoneStatusAutoMode(_: IphoneStatusAutoModeInput): IphoneStatusAutoModeResult;
-export declare function fineMouthFromTracking(_: Readonly<Record<string, number>>, _: TrackingSource, _: number, _: 1 | -1): FineMouthParams;
+export declare function fineMouthFromTracking(_: Readonly<Record<string, number>>, _: TrackingSource$1, _: number, _: 1 | -1): FineMouthParams;
 export declare function hasNonZeroEyeVector(_: IPhoneEyeVector | undefined | null): boolean;
 export declare function isDockSourceTelemetryActive(_: DockActiveTelemetryInput): boolean;
 export declare function mapGyroTiltToLive2DParams(_: GyroMapInput): GyroStepResult;
@@ -405,8 +404,8 @@ export declare function projectAccelToScreen(_: number, _: number, _: number): {
 };
 export declare function projectTiltToScreen(_: number, _: number, _: number): GyroTiltAngles;
 export declare function readPrivacyWarnDismissed(_?: StorageLike | null): boolean;
-export declare function resolveEffectiveTrackingSource(_: EffectiveTrackingSourceInput): TrackingSource$1;
-export declare function resolveInitialTrackingSource(_: InitialTrackingSourceInput): TrackingSource$1;
+export declare function resolveEffectiveTrackingSource(_: EffectiveTrackingSourceInput): TrackingSource;
+export declare function resolveInitialTrackingSource(_: InitialTrackingSourceInput): TrackingSource;
 export declare function resolveWebcamUiActive(_: WebcamUiActiveInput): boolean;
 export declare function restorePrivacyModeConfig(_: FaceTrackingConfig): FaceTrackingConfig;
 export declare function shouldPromptBeforeDisablingPrivacy(_: PrivacyOffPromptInput): boolean;
@@ -425,9 +424,23 @@ export declare const PRIVACY_OFF_WARN_DISMISSED_KEY: string;
 // #endregion
 
 // #region Referenced (internal)
+type TrackingSource$1 = 'iphone' | 'webcam';
 interface WebcamBodyPosition {
   posX: number;
   posY: number;
   posZ: number;
 }
+// #endregion
+
+// #region Other
+export { createDefaultTrackingConfig }
+export { DEFAULT_FACE_TRACKING_CONFIG }
+export { FaceTrackingConfig }
+export { IPhoneBridgeStatus }
+export { mergeTrackingConfig }
+export { PhysicsExternalForce }
+export { SharedStudioControl }
+export { TrackingMode }
+export { TrackingSource }
+export { TrackingTelemetry }
 // #endregion

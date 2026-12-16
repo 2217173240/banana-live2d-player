@@ -9,11 +9,20 @@ on:
 permissions: {}
 
 jobs:
+  checks:
+    name: Checks
+    runs-on: ubuntu-latest
+    steps:
+      - name: Setup JS
+        uses: sxzz/workflows/setup-js@main
+      - name: Lint
+        run: pnpm run lint
+      - name: Format Check
+        run: pnpm run format:check
+      - name: Knip
+        run: pnpm run knip
+      - name: Typecheck
+        run: pnpm run typecheck
+
   unit-test:
     uses: sxzz/workflows/.github/workflows/unit-test.yml@main
-
-  # coverage:
-  #   uses: sxzz/workflows/.github/workflows/coverage.yml@main
-  #   needs: unit-test
-  #   permissions:
-  #     id-token: write

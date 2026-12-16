@@ -5,6 +5,14 @@
     "correctness": "error"
   },
   "rules": {
+    "no-unused-vars": [
+      "error",
+      {
+        "ignoreRestSiblings": true,
+        "argsIgnorePattern": "^_",
+        "varsIgnorePattern": "^_"
+      }
+    ],
     "unicorn/no-new-array": "off"
   },
   "env": {
@@ -12,10 +20,5 @@
     "es2024": true,
     "node": true
   },
-  "ignorePatterns": [
-    "dist",
-    "node_modules",
-    "coverage",
-    "test/__snapshots__"
-  ]
+  "ignorePatterns": ["dist", "node_modules", "coverage", "test/__snapshots__"]
 }

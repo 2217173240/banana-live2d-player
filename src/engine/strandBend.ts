@@ -28,7 +28,7 @@ type Out = [number, number] | Float32Array;
 const STEPS = 40;
 
 /** Share of the tip's bend reached at s (0 root, 1 tip) by the first and second pendulum. */
-export function strandBendAt(s: number, b1: number, b2: number): number {
+function strandBendAt(s: number, b1: number, b2: number): number {
   const t = s < 0 ? 0 : s > 1 ? 1 : s;
   return 0.5 * b1 * t * t * (3 - 2 * t) + 0.5 * b2 * t * t;
 }

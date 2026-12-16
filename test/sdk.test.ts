@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest';
 import {
   computeMouthScaleX,
   computePoutBlend,
@@ -21,19 +21,19 @@ import {
   type PlayerRendererLike,
   type RenderOptions,
   type RigManifest,
-} from '../src/index.ts'
-import {
-  analyzeAudioBuffer,
-  AudioLipSyncAnalyzer,
-  scaleTimeline,
-} from '../src/lipsync.ts'
+} from '../src/index.ts';
+import { analyzeAudioBuffer, AudioLipSyncAnalyzer, scaleTimeline } from '../src/lipsync.ts';
 import {
   DEFAULT_MEDIAPIPE_MODEL_PATH,
   DEFAULT_MEDIAPIPE_WASM_PATH,
   DeviceGyroTracker,
   IPhoneVtsTracker,
   WebcamFaceTracker,
-} from '../src/tracking.ts'
+  createDefaultTrackingConfig,
+  mergeTrackingConfig,
+} from '../src/tracking.ts';
+import { HEAD_9_AXIS_POSE_KEYS, checkRig, createHead9AxisDeformerState } from '../src/rig.ts';
+import { createSyntheticRigRaw } from './helpers/syntheticRig.ts';
 
 function createMinimalRig(): RigManifest {
   return parseRigManifest(
@@ -77,129 +77,133 @@ function createMinimalRig(): RigManifest {
         },
       ],
     },
-    'test-rig' as never,
-  )
+    'test-rig' as never
+  );
 }
 
 describe('banana-live2d-player exports', () => {
   it('exposes core, lipsync, and tracking public APIs', () => {
-    expect(typeof CuteRigPlayer).toBe('function')
-    expect(typeof Live2DWebGLRenderer).toBe('function')
-    expect(typeof Live2DPhysicsEngine).toBe('function')
-    expect(typeof loadRigFromUrl).toBe('function')
-    expect(typeof parseRigManifest).toBe('function')
-    expect(typeof AudioLipSyncAnalyzer).toBe('function')
-    expect(typeof analyzeAudioBuffer).toBe('function')
-    expect(typeof scaleTimeline).toBe('function')
-    expect(typeof WebcamFaceTracker).toBe('function')
-    expect(typeof DeviceGyroTracker).toBe('function')
-    expect(typeof IPhoneVtsTracker).toBe('function')
-  })
+    expect(typeof CuteRigPlayer).toBe('function');
+    expect(typeof Live2DWebGLRenderer).toBe('function');
+    expect(typeof Live2DPhysicsEngine).toBe('function');
+    expect(typeof loadRigFromUrl).toBe('function');
+    expect(typeof parseRigManifest).toBe('function');
+    expect(typeof AudioLipSyncAnalyzer).toBe('function');
+    expect(typeof analyzeAudioBuffer).toBe('function');
+    expect(typeof scaleTimeline).toBe('function');
+    expect(typeof WebcamFaceTracker).toBe('function');
+    expect(typeof DeviceGyroTracker).toBe('function');
+    expect(typeof IPhoneVtsTracker).toBe('function');
+  });
 
   it('resolves canvas pixel coords and custom MediaPipe paths', () => {
     expect(
-      resolveCanvasPixelCoords(50, 25, { left: 0, top: 0, width: 100, height: 100 }, 200, 200),
-    ).toEqual({ glX: 100, glY: 149 })
+      resolveCanvasPixelCoords(50, 25, { left: 0, top: 0, width: 100, height: 100 }, 200, 200)
+    ).toEqual({ glX: 100, glY: 149 });
 
-    const defaultTracker = new WebcamFaceTracker()
-    expect(defaultTracker.wasmPath).toBe(DEFAULT_MEDIAPIPE_WASM_PATH)
-    expect(defaultTracker.modelAssetPath).toBe(DEFAULT_MEDIAPIPE_MODEL_PATH)
+    const defaultTracker = new WebcamFaceTracker();
+    expect(defaultTracker.wasmPath).toBe(DEFAULT_MEDIAPIPE_WASM_PATH);
+    expect(defaultTracker.modelAssetPath).toBe(DEFAULT_MEDIAPIPE_MODEL_PATH);
 
     const customTracker = new WebcamFaceTracker({
       wasmPath: 'https://cdn.example.com/wasm',
       modelAssetPath: 'https://cdn.example.com/face.task',
-    })
-    expect(customTracker.wasmPath).toBe('https://cdn.example.com/wasm')
-    expect(customTracker.modelAssetPath).toBe('https://cdn.example.com/face.task')
-  })
-})
+    });
+    expect(customTracker.wasmPath).toBe('https://cdn.example.com/wasm');
+    expect(customTracker.modelAssetPath).toBe('https://cdn.example.com/face.task');
+  });
+});
 
 describe('resolveRigAssetUrl', () => {
   it('resolves relative, deduplicated, and absolute URLs cleanly', () => {
-    expect(resolveRigAssetUrl('./model/parts/a.png', './model/rig.json')).toBe('./model/parts/a.png')
+    expect(resolveRigAssetUrl('./model/parts/a.png', './model/rig.json')).toBe(
+      './model/parts/a.png'
+    );
     expect(resolveRigAssetUrl('./parts/a.png', 'https://cdn.example.com/rigs/elf/rig.json')).toBe(
-      'https://cdn.example.com/rigs/elf/parts/a.png',
-    )
-    expect(resolveRigAssetUrl('./model/parts/a.png', 'https://cdn.example.com/model/rig.json')).toBe(
-      'https://cdn.example.com/model/parts/a.png',
-    )
-    expect(resolveRigAssetUrl('https://other.cdn/a.png', './model/rig.json')).toBe('https://other.cdn/a.png')
-    expect(resolveRigAssetUrl('data:image/png;base64,xx', './model/rig.json')).toBe('data:image/png;base64,xx')
-  })
-})
+      'https://cdn.example.com/rigs/elf/parts/a.png'
+    );
+    expect(
+      resolveRigAssetUrl('./model/parts/a.png', 'https://cdn.example.com/model/rig.json')
+    ).toBe('https://cdn.example.com/model/parts/a.png');
+    expect(resolveRigAssetUrl('https://other.cdn/a.png', './model/rig.json')).toBe(
+      'https://other.cdn/a.png'
+    );
+    expect(resolveRigAssetUrl('data:image/png;base64,xx', './model/rig.json')).toBe(
+      'data:image/png;base64,xx'
+    );
+  });
+});
 
 describe('CuteRigPlayer (headless)', () => {
   it('drives expressions, cursor follow, overrides, view clamping, part states, and destroy', async () => {
-    const manifest = createMinimalRig()
-    const renders: Array<{ params: ParamValues, options: RenderOptions }> = []
-    const partUpdates: Array<Record<string, { visible: boolean, opacity: number }>> = []
-    let disposed = 0
+    const manifest = createMinimalRig();
+    const renders: Array<{ params: ParamValues; options: RenderOptions }> = [];
+    const partUpdates: Array<Record<string, { visible: boolean; opacity: number }>> = [];
+    let disposed = 0;
 
     const mockRenderer: PlayerRendererLike = {
       async loadRig() {},
       updatePartState(patch) {
-        partUpdates.push(patch)
+        partUpdates.push(patch);
       },
       render(params, options) {
-        renders.push({ params: { ...params }, options: { ...options } })
+        renders.push({ params: { ...params }, options: { ...options } });
       },
       dispose() {
-        disposed++
+        disposed++;
       },
-    }
+    };
 
     const player = new CuteRigPlayer(null, {
       renderer: mockRenderer,
       autoBlink: false,
       autoBreath: false,
       cursorFollow: false,
-    })
+    });
 
-    await player.loadManifest(manifest)
-    expect(player.getManifest()).toBe(manifest)
-    expect(player.setExpression('happy')).toBe(true)
-    expect(player.setExpression('missing')).toBe(false)
+    await player.loadManifest(manifest);
+    expect(player.getManifest()).toBe(manifest);
+    expect(player.setExpression('happy')).toBe(true);
+    expect(player.setExpression('missing')).toBe(false);
 
-    for (let i = 0; i < 10; i++)
-      player.step(0.05, i * 0.05)
-    expect(player.getParams().ParamMouthForm).toBeGreaterThan(0.7)
+    for (let i = 0; i < 10; i++) player.step(0.05, i * 0.05);
+    expect(player.getParams().ParamMouthForm).toBeGreaterThan(0.7);
 
-    player.setParam('ParamAngleX', 15)
-    player.setParam('ParamAngleX', Number.NaN)
-    expect(player.step(0.016, 1.0).ParamAngleX).toBe(15)
-    player.clearParamOverrides()
+    player.setParam('ParamAngleX', 15);
+    player.setParam('ParamAngleX', Number.NaN);
+    expect(player.step(0.016, 1.0).ParamAngleX).toBe(15);
+    player.clearParamOverrides();
 
-    player.setCursor(10, -10)
-    for (let i = 0; i < 10; i++)
-      player.step(0.05, 2 + i * 0.05)
-    expect(player.getParams().ParamAngleX).toBeGreaterThan(15)
+    player.setCursor(10, -10);
+    for (let i = 0; i < 10; i++) player.step(0.05, 2 + i * 0.05);
+    expect(player.getParams().ParamAngleX).toBeGreaterThan(15);
 
-    player.setView({ zoom: 99, panX: -99, panY: Number.NaN })
-    player.step(0.016, 3.0)
-    const last = renders[renders.length - 1]
-    expect(last.options.zoom).toBe(4.0)
-    expect(last.options.panX).toBe(-2)
+    player.setView({ zoom: 99, panX: -99, panY: Number.NaN });
+    player.step(0.016, 3.0);
+    const last = renders[renders.length - 1];
+    expect(last.options.zoom).toBe(4.0);
+    expect(last.options.panX).toBe(-2);
 
-    player.setPartState('face_base', { visible: false, opacity: 0.4 })
+    player.setPartState('face_base', { visible: false, opacity: 0.4 });
     expect(partUpdates[partUpdates.length - 1]).toEqual({
       face_base: { visible: false, opacity: 0.4 },
-    })
+    });
 
-    player.destroy()
-    player.destroy()
-    expect(disposed).toBe(1)
-  })
-})
+    player.destroy();
+    player.destroy();
+    expect(disposed).toBe(1);
+  });
+});
 
 describe('core physics & mouth helpers', () => {
   it('guards single-topology O/U mouth width, closed blep, and rig anchors', () => {
-    expect(computePoutBlend(1.0, 1.0, false)).toBe(0)
-    expect(computeMouthScaleX(-0.5, 1.0, 1.0, -0.1, false)).toBe(0.44)
+    expect(computePoutBlend(1.0, 1.0, false)).toBe(0);
+    expect(computeMouthScaleX(-0.5, 1.0, 1.0, -0.1, false)).toBe(0.44);
 
-    const blep = new TongueFrame().set(0.5, true)
-    expect(blep.mouthOpenFloor).toBe(0)
-    expect(blep.outLayerAlpha(1, 0, true)).toBeGreaterThan(0.9)
-    expect(new TongueFrame().set(1.0).mouthOpenFloor).toBe(TONGUE_OPENS_MOUTH)
+    const blep = new TongueFrame().set(0.5, true);
+    expect(blep.mouthOpenFloor).toBe(0);
+    expect(blep.outLayerAlpha(1, 0, true)).toBeGreaterThan(0.9);
+    expect(new TongueFrame().set(1.0).mouthOpenFloor).toBe(TONGUE_OPENS_MOUTH);
 
     const skirt = computeUnifiedSkirtBounds(
       [
@@ -218,9 +222,15 @@ describe('core physics & mouth helpers', () => {
           meta: { id: 'wide', visible: true, bounds: { x: 120, y: 410, w: 260, h: 160 } },
         },
       ],
-      new Map(),
-    )
-    expect(skirt).toEqual({ hasSkirtBounds: true, skirtX: 120, skirtY: 400, skirtW: 260, skirtH: 150 })
+      new Map()
+    );
+    expect(skirt).toEqual({
+      hasSkirtBounds: true,
+      skirtX: 120,
+      skirtY: 400,
+      skirtW: 260,
+      skirtH: 150,
+    });
 
     const finBase = {
       role: Role.HEAD_FIN,
@@ -228,8 +238,10 @@ describe('core physics & mouth helpers', () => {
       rootX: 100,
       rootY: 120,
       meta: { id: 'fin_L_base', visible: true, bounds: { x: 80, y: 100, w: 40, h: 60 } },
-    }
-    expect(resolveHeadFinAnchor([finBase], new Map([[finBase.meta.id, finBase]]), 'L')).toBe(finBase)
+    };
+    expect(resolveHeadFinAnchor([finBase], new Map([[finBase.meta.id, finBase]]), 'L')).toBe(
+      finBase
+    );
 
     const armBase = {
       role: Role.ARM_LIMB,
@@ -237,8 +249,8 @@ describe('core physics & mouth helpers', () => {
       rootX: 300,
       rootY: 260,
       meta: { id: 'arm_L_upper', visible: true, bounds: { x: 280, y: 260, w: 40, h: 100 } },
-    }
-    expect(resolveArmAnchor([armBase], new Map([[armBase.meta.id, armBase]]), 'L')).toBe(armBase)
+    };
+    expect(resolveArmAnchor([armBase], new Map([[armBase.meta.id, armBase]]), 'L')).toBe(armBase);
 
     const spines = computeTailSpineSet(
       [
@@ -259,9 +271,48 @@ describe('core physics & mouth helpers', () => {
       ],
       new Map(),
       512,
-      800,
-    )
-    expect(selectTailSpine(spines, 1).dirX).toBeLessThan(0)
-    expect(selectTailSpine(spines, -1).dirX).toBeGreaterThan(0)
-  })
-})
+      800
+    );
+    expect(selectTailSpine(spines, 1).dirX).toBeLessThan(0);
+    expect(selectTailSpine(spines, -1).dirX).toBeGreaterThan(0);
+  });
+
+  it('exposes rig subpath, tracking config helpers, and CuteRigPlayer externalForce', async () => {
+    const check = checkRig(createSyntheticRigRaw());
+    expect(check.ok).toBe(true);
+    expect(check.errors).toEqual([]);
+    expect(HEAD_9_AXIS_POSE_KEYS.length).toBe(9);
+    expect(typeof createHead9AxisDeformerState).toBe('function');
+
+    const baseCfg = createDefaultTrackingConfig({ smoothing: 0.5 });
+    expect(baseCfg.smoothing).toBe(0.5);
+    expect(baseCfg.privacyMode).toBe(true);
+    const mergedCfg = mergeTrackingConfig(baseCfg, { headSensitivity: 1.5, privacyMode: false });
+    expect(mergedCfg.headSensitivity).toBe(1.5);
+    expect(mergedCfg.privacyMode).toBe(false);
+
+    let lastRenderedParams: ParamValues | null = null;
+    const player = new CuteRigPlayer(null, {
+      autoBlink: false,
+      autoBreath: false,
+      cursorFollow: false,
+      renderer: {
+        loadRig: async () => {},
+        updatePartState: () => {},
+        render: (params) => {
+          lastRenderedParams = { ...params };
+        },
+        dispose: () => {},
+      },
+    });
+    await player.loadManifest(parseRigManifest(createSyntheticRigRaw(), 'synthetic' as never));
+    player.setExternalForce({ gravityX: 0.9, gravityY: 0, impulseX: 1.2, impulseY: 0 });
+    for (let i = 0; i < 12; i++) {
+      player.step(1 / 60);
+    }
+    expect(lastRenderedParams).not.toBeNull();
+    expect(Math.abs(lastRenderedParams!.ParamHairSide1)).toBeGreaterThan(0);
+    player.setExternalForce(null);
+    player.destroy();
+  });
+});

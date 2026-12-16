@@ -1,1 +1,1 @@
-export * from './sdk/tracking.ts'
+export * from './sdk/tracking.ts';

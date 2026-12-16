@@ -12,6 +12,7 @@ import {
   type ParamId,
   type ParamValues,
   type PhysicsConfig,
+  type PhysicsExternalForce,
   type RenderOptions,
   type RigManifest,
 } from '../types/live2d.ts';
@@ -141,6 +142,7 @@ export class CuteRigPlayer {
   private expressionTarget: Partial<ParamValues> = {};
   private expressionCurrent: Partial<ParamValues> = {};
   private manualOverrides: Partial<ParamValues> = {};
+  private externalForce: PhysicsExternalForce | null = null;
   private latestParams: ParamValues = createDefaultParams();
   private workingParams: ParamValues = createDefaultParams();
 
@@ -327,6 +329,10 @@ export class CuteRigPlayer {
     this.manualOverrides = {};
   }
 
+  public setExternalForce(force: PhysicsExternalForce | null): void {
+    this.externalForce = force;
+  }
+
   public setCursor(x: number, y: number): void {
     if (!Number.isFinite(x) || !Number.isFinite(y)) return;
     this.cursorTargetX = clamp(x, -1, 1);
@@ -434,7 +440,8 @@ export class CuteRigPlayer {
       dt,
       working,
       this.physicsConfig,
-      this.physicsConfig.autoBlink
+      this.physicsConfig.autoBlink,
+      this.externalForce ?? undefined
     );
     this.latestParams = { ...solved };
     const opts =

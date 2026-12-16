@@ -693,5 +693,3 @@ export class WebcamFaceTracker {
     };
   }
 }
-
-export { AudioLipSyncAnalyzer } from './audioLipSync.ts';

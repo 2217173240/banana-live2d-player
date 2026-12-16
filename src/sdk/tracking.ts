@@ -20,3 +20,15 @@ export * from '../engine/arkitMouthCheek.ts';
 export * from '../engine/trackingMouth.ts';
 export * from '../engine/petFaceCompensation.ts';
 export * from '../engine/trackingSourceState.ts';
+export {
+  DEFAULT_FACE_TRACKING_CONFIG,
+  createDefaultTrackingConfig,
+  mergeTrackingConfig,
+  type FaceTrackingConfig,
+  type IPhoneBridgeStatus,
+  type PhysicsExternalForce,
+  type SharedStudioControl,
+  type TrackingMode,
+  type TrackingSource,
+  type TrackingTelemetry,
+} from '../types/live2d.ts';

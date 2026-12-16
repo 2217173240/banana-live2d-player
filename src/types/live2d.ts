@@ -90,19 +90,12 @@ export interface PartRect {
 
 export type {
   CharacterId,
-  CharacterPack,
   CharacterRenderConfig,
   ParsedRigManifest as RigManifest,
   RigCapabilities,
 } from '../characters/types';
 
 export type { PartAngleFade } from '../engine/angleFade.ts';
-export type {
-  Head9AxisGridPose,
-  Head9AxisGridSet,
-  Head9AxisPoseKey,
-  HeadTurnConfig,
-} from '../engine/head9Axis';
 
 import type { PartAngleFade } from '../engine/angleFade.ts';
 
@@ -352,35 +345,6 @@ export interface TrackingTelemetry {
   eyeBlinkL: number;
   eyeBlinkR: number;
   error?: string;
-}
-
-export type HoloCardBgPreset =
-  | 'crystal_clear'
-  | 'prism_cosmos'
-  | 'sakura_shrine'
-  | 'cyber_holo'
-  | 'custom';
-export type HoloCardFrameStyle = 'ssr' | 'cyber' | 'minimal' | 'none';
-export type HoloCardSubjectMode = 'live2d' | 'imported';
-export type HoloCardDisplayMode = 'flat' | 'slab';
-
-export interface HoloCardSettings {
-  /** Card physical presentation: classic ultra-thin 2.5D holo card vs 6-sided 3D crystal slab. */
-  displayMode: HoloCardDisplayMode;
-  /** Signed parallax depth (-3 recessed inside card frame .. +3 pop-out outside card frame). */
-  depth: number;
-  /** Physical 3D acrylic slab / shadowbox thickness in mm (8..48 in slab mode). */
-  thickness: number;
-  /** Structural contour glow intensity (0 = off .. 3 = intense HDR bloom). */
-  contourGlow: number;
-  /** Holographic rainbow foil & sparkle intensity (0 .. 1.5). */
-  foilPower: number;
-  bgPreset: HoloCardBgPreset;
-  frameStyle: HoloCardFrameStyle;
-  subjectMode: HoloCardSubjectMode;
-  /** When true (default), freezes the character pose cleanly inside the card/acrylic brick. */
-  freezeSubject: boolean;
-  immersive: boolean;
 }
 
 export interface RenderOptions {

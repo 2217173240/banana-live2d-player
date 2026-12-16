@@ -30,7 +30,7 @@ export const STAR_SMALLEST = 0.35;
 export const STAR_GONE_BELOW = 0.04;
 export const STAR_WHOLE_ABOVE = 0.16;
 /** How fast the star fades as the closed-eye layer comes in: gone a little before the eye is fully shut. */
-export const STAR_SHUT_FADE = 1.2;
+const STAR_SHUT_FADE = 1.2;
 
 /**
  * How much of the star shows for a ParamEyeStarry value. The overlay is mostly a translucent
@@ -80,7 +80,7 @@ export function eyeGaze(shared: number, difference: number, leftEye: boolean): n
 export type GazeTravel = Readonly<EyeGazeConfig>;
 
 /** A rig that gives no travel of its own and draws the eye in one layer: everything moves together. */
-export const GAZE_TRAVEL_ONE_LAYER: GazeTravel = Object.freeze({
+const GAZE_TRAVEL_ONE_LAYER: GazeTravel = Object.freeze({
   irisX: 9.5,
   irisUpY: 6.5,
   irisDownY: 6.5,
@@ -94,7 +94,7 @@ export const GAZE_TRAVEL_ONE_LAYER: GazeTravel = Object.freeze({
 });
 
 /** The same for a rig with a pupil layer of its own: the pupil leads, the iris follows behind it. */
-export const GAZE_TRAVEL_OWN_PUPIL: GazeTravel = Object.freeze({
+const GAZE_TRAVEL_OWN_PUPIL: GazeTravel = Object.freeze({
   irisX: 4.4,
   irisUpY: 2.4,
   irisDownY: 3.2,

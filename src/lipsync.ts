@@ -1,1 +1,1 @@
-export * from './sdk/lipsync.ts'
+export * from './sdk/lipsync.ts';

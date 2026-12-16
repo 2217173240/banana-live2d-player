@@ -110,6 +110,7 @@ export function mapWebcamBodyPosition(_, _, _, _, _) {}
 export function mapWebcamHeadAngles(_, _, _, _) {}
 export function matrixToEulerDeg(_) {}
 export function matrixToTranslation(_) {}
+export function mergeTrackingConfig(_, _) {}
 export function mouthOpenWithTongue(_, _) {}
 export function planTrackingSourceSwitch(_) {}
 export function projectAccelToScreen(_, _, _) {}
@@ -129,6 +130,8 @@ export function writePrivacyWarnDismissed(_) {}
 // #endregion
 
 // #region Variables
+export var createDefaultTrackingConfig /* const */
+export var DEFAULT_FACE_TRACKING_CONFIG /* const */
 export var DEFAULT_MEDIAPIPE_MODEL_PATH /* const */
 export var DEFAULT_MEDIAPIPE_WASM_PATH /* const */
 export var PRIVACY_OFF_WARN_DISMISSED_KEY /* const */

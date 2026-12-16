@@ -23,6 +23,7 @@ export class CuteRigPlayer {
   expressionTarget
   expressionCurrent
   manualOverrides
+  externalForce
   latestParams
   workingParams
   playing
@@ -44,6 +45,7 @@ export class CuteRigPlayer {
   setParam(_, _) {}
   setParams(_) {}
   clearParamOverrides() {}
+  setExternalForce(_) {}
   setCursor(_, _) {}
   setCursorFollow(_) {}
   setView(_) {}
@@ -428,6 +430,7 @@ export function selectTailSpine(_, _) {}
 // #endregion
 
 // #region Variables
+export var EXPRESSION_PRESETS /* const */
 export var followsGaze /* const */
 export var isEyeRole /* const */
 export var isMouthRole /* const */
@@ -436,4 +439,5 @@ export var Role /* const */
 export var ROLE_NAMES /* const */
 export var TONGUE_OPENS_MOUTH /* const */
 export var TONGUE_STARTS /* const */
+export var VOWEL_PRESETS /* const */
 // #endregion

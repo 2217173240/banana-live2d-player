@@ -1,6 +1,5 @@
 import type { ArmSwingConfig } from '../engine/armFrame.ts';
 import type { RigGlue } from '../engine/glue.ts';
-import type { Creator } from './creator';
 import type { ExpressionPreset, Live2DPartMeta, VowelPreset } from '../types/live2d';
 import type { HeadTurnConfig } from '../engine/head9Axis';
 import type { PhysicsChainSpec } from '../engine/physicsChains';
@@ -10,16 +9,6 @@ declare const CHARACTER_ID_BRAND: unique symbol;
 
 /** Branded character identifier created exclusively by the pack registry boundary. */
 export type CharacterId = string & { readonly [CHARACTER_ID_BRAND]: true };
-
-export type PackLocale = 'zh-CN' | 'zh-TW' | 'en' | 'ja' | 'ko';
-
-export interface CharacterPackCopy {
-  name: string;
-  studioTitle: string;
-  tagline: string;
-  featureHint: string;
-  keywords: string;
-}
 
 export interface EyeGazeConfig {
   irisX: number;
@@ -147,74 +136,6 @@ export interface SceneLight {
 export interface HairPhysicsTuning {
   damping: number;
   impulse: number;
-}
-
-export interface CharacterAvatarConfig {
-  candidates: readonly string[];
-  badgeStyle: 'icon' | 'portrait';
-}
-
-export type PropAttachAnchor =
-  | 'head'
-  | 'head_float'
-  | 'hand_R'
-  | 'hand_L'
-  | 'shoulder_R'
-  | 'shoulder_L';
-
-export interface CharacterPropSpec {
-  readonly id: string;
-  readonly icon: string;
-  readonly attach: PropAttachAnchor;
-  readonly label: Partial<Record<PackLocale, string>> & {
-    readonly 'zh-CN': string;
-    readonly en: string;
-  };
-  readonly keywords: string;
-}
-
-export interface CharacterRemoteSource extends RemoteSourceMirrors {
-  readonly repoSpec: string;
-  readonly repoUrl: string;
-  readonly author: string;
-  readonly assetBaseUrl: string;
-  readonly fallbackAssetBaseUrl?: string;
-}
-
-/** What a remote package adds when it has a second host to fall back on, or was asked for by a ref that can move. */
-type RemoteSourceMirrors = Readonly<{
-  /** rig.json on the fallback host, so that a fallback load takes the rig and its images from one place. */
-  fallbackRigUrl?: string;
-  /** Whether the package was asked for by a ref that can move (a branch), not by a tag or a commit. */
-  isFloatingRef?: boolean;
-  /** That moving ref, e.g. "main". Part URLs that name it are pointed at the commit that was fetched. */
-  floatingSourceRef?: string;
-  /** The repository's root on the main host at the fetched commit; assetBaseUrl is a folder under it. */
-  repoBaseUrl?: string;
-  /** The same root on the fallback host. */
-  fallbackRepoBaseUrl?: string;
-}>;
-
-export interface CharacterPack {
-  readonly schema: 1;
-  readonly creator?: Creator;
-  readonly id: CharacterId;
-  readonly order: number;
-  readonly disabled?: boolean;
-  /** Optional picker collection (e.g. `ai-girls`); packs without one are top-bar capsules. */
-  readonly collection?: string;
-  readonly accent: string;
-  readonly assetBase: string;
-  readonly rigUrl: string;
-  readonly avatar: CharacterAvatarConfig;
-  readonly render: CharacterRenderConfig;
-  readonly props: readonly CharacterPropSpec[];
-  readonly license: string;
-  readonly i18n: Partial<Record<PackLocale, CharacterPackCopy>> & {
-    readonly 'zh-CN': CharacterPackCopy;
-    readonly en: CharacterPackCopy;
-  };
-  readonly remoteSource?: CharacterRemoteSource;
 }
 
 /** Capabilities derived purely from a loaded rig's parts — never hardcoded per character. */

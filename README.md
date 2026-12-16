@@ -12,7 +12,7 @@ Zero-dependency WebGL2 2.5D character player with spring-pendulum physics, lip s
 - **WebGL2 2.5D renderer** (`Live2DWebGLRenderer`) with 9-axis head turns, eye/mouth deformation, part visibility/opacity controls, and transparent canvas compositing.
 - **Spring-pendulum physics** (`Live2DPhysicsEngine`) for hair, ears, cloth, eye jelly, automatic breathing, and auto-blink.
 - **Framework-free player** (`CuteRigPlayer` / `createPlayer`) with smooth expression blending, cursor follow, and deterministic `step(dt)` execution for custom loops or headless testing.
-- **Tree-shakeable subpath exports** for core rendering, lip sync (`/lipsync`), and face/gyro tracking (`/tracking`).
+- **Tree-shakeable subpath exports** for core rendering, rig validation/deformer math (`/rig`), lip sync (`/lipsync`), and face/gyro tracking (`/tracking`).
 - **Full TypeScript support** with ESM output and bundled `.d.ts` declarations.
 
 ## Installation
@@ -169,6 +169,19 @@ if (res.ok) {
 
 Also exports `IPhoneVtsTracker` for iPhone VTube Studio bridge telemetry and pure ARKit/eye/mouth/head mapping helpers.
 
+### 4. Rig Validation & Deformer Math — `banana-live2d-player/rig`
+
+Zero-dependency rig authoring, validation, and 9-axis deformer helpers (`checkRig`, `parseRigManifest`, `RigValidationError`, `HEAD_9_AXIS_POSE_KEYS`, `createHead9AxisDeformerState`, `updateHead9AxisDeformerState`, `mapHead9AxisPointInto`, keyform/control-grid/blend/glue/role utilities):
+
+```ts
+import { checkRig, createHead9AxisDeformerState } from 'banana-live2d-player/rig'
+
+const result = checkRig(rawRigJson)
+if (!result.ok) {
+  console.error(result.errors)
+}
+```
+
 ## API Reference
 
 ### `CuteRigPlayerOptions`
@@ -199,6 +212,7 @@ Also exports `IPhoneVtsTracker` for iPhone VTube Studio bridge telemetry and pur
 | `loadManifest(manifest, renderConfig?, signal?)` | Load a pre-parsed `RigManifest` directly |
 | `setExpression(id)` / `getExpressions()` / `getActiveExpression()` | Blend to an expression preset (`null` or `'neutral'` resets) |
 | `setParam(id, value)` / `setParams(patch)` / `clearParamOverrides()` | Apply or clear manual Live2D parameter overrides |
+| `setExternalForce(force)` | Inject external gravity/shake force (e.g. from `DeviceGyroTracker`) into physics |
 | `setCursor(x, y)` / `setCursorFollow(enabled)` | Manually set normalized gaze target `[-1, 1]` or toggle pointer tracking |
 | `setView({ zoom?, panX?, panY? })` | Update camera zoom (`0.25..4.0`) and pan (`-2..2`) |
 | `setPhysicsConfig(patch)` / `setRenderOptions(patch)` | Update physics or renderer options at runtime |
@@ -217,12 +231,15 @@ Also exports `IPhoneVtsTracker` for iPhone VTube Studio bridge telemetry and pur
 ## Development
 
 ```bash
-pnpm run lint        # Lint with oxlint
-pnpm run lint:fix    # Auto-fix lint issues with oxlint
-pnpm run typecheck   # TypeScript typecheck
-pnpm run build       # Build ESM + .d.ts + publint check via tsdown
-pnpm run test --run  # Run Vitest unit & API snapshot tests
-pnpm run dev:demo    # Launch standalone vanilla HTML demo (port 5174)
+pnpm run lint          # Lint with oxlint
+pnpm run lint:fix      # Auto-fix lint issues with oxlint
+pnpm run format        # Format code with oxfmt
+pnpm run format:check  # Check formatting with oxfmt
+pnpm run knip          # Check for unused files, exports, and dependencies
+pnpm run typecheck     # TypeScript typecheck
+pnpm run build         # Build ESM + .d.ts + publint check via tsdown
+pnpm run test --run    # Run Vitest unit & API snapshot tests
+pnpm run dev:demo      # Launch standalone vanilla HTML demo (port 5174)
 ```
 
 ## License

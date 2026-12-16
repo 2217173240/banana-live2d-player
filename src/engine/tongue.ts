@@ -26,9 +26,9 @@ export const TONGUE_OPENS_MOUTH = 0.3;
 
 /** Tongue-out layer: where its root sits and how far up it rests, in box heights. */
 export const TONGUE_LAYER_ROOT = 0.12;
-export const TONGUE_LAYER_TUCK = 0.75;
+const TONGUE_LAYER_TUCK = 0.75;
 /** Soft edge of the cut at the root line, in rig pixels. */
-export const TONGUE_LAYER_CUT_FEATHER = 1.2;
+const TONGUE_LAYER_CUT_FEATHER = 1.2;
 const LAYER_LENGTH_IN = 0.9;
 const LAYER_LENGTH_GROWTH = 0.14;
 const LAYER_TIP_SAG = 3.0;
