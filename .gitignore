@@ -10,5 +10,4 @@ lib-cov
 logs
 node_modules
 temp
-.eslintcache
 .agents/skills

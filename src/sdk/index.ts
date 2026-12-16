@@ -1,5 +1,5 @@
 /**
- * Public core entry point for `@banana-live2d/player`.
+ * Public core entry point for `banana-live2d-player`.
  * Zero runtime npm dependencies — pure WebGL2 renderer, physics, rig parser, and core types.
  */
 

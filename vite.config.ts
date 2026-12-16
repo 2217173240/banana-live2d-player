@@ -9,15 +9,15 @@ export default defineConfig({
   resolve: {
     alias: [
       {
-        find: '@banana-live2d/player/lipsync',
+        find: 'banana-live2d-player/lipsync',
         replacement: path.resolve(ROOT_DIR, 'src/lipsync.ts'),
       },
       {
-        find: '@banana-live2d/player/tracking',
+        find: 'banana-live2d-player/tracking',
         replacement: path.resolve(ROOT_DIR, 'src/tracking.ts'),
       },
       {
-        find: '@banana-live2d/player',
+        find: 'banana-live2d-player',
         replacement: path.resolve(ROOT_DIR, 'src/index.ts'),
       },
     ],

@@ -1,4 +1,4 @@
-import { createPlayer, type CuteRigPlayer } from '@banana-live2d/player'
+import { createPlayer, type CuteRigPlayer } from 'banana-live2d-player'
 
 const canvas = document.getElementById('stage') as HTMLCanvasElement
 const rigUrlInput = document.getElementById('rig-url') as HTMLInputElement

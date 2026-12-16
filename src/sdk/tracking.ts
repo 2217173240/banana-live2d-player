@@ -1,5 +1,5 @@
 /**
- * Public tracking entry point for `@banana-live2d/player/tracking`.
+ * Public tracking entry point for `banana-live2d-player/tracking`.
  * Optional peer dependency: `@mediapipe/tasks-vision` (lazily loaded by WebcamFaceTracker).
  */
 

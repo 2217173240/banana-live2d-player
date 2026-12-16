@@ -81,7 +81,7 @@ function createMinimalRig(): RigManifest {
   )
 }
 
-describe('@banana-live2d/player exports', () => {
+describe('banana-live2d-player exports', () => {
   it('exposes core, lipsync, and tracking public APIs', () => {
     expect(typeof CuteRigPlayer).toBe('function')
     expect(typeof Live2DWebGLRenderer).toBe('function')

@@ -1,16 +1,16 @@
 {
-  "name": "@banana-live2d/player",
+  "name": "banana-live2d-player",
   "type": "module",
   "version": "0.1.0",
   "packageManager": "pnpm@12.21.0",
   "description": "Zero-dependency WebGL2 2.5D character player with physics, lip sync, and optional face tracking.",
   "license": "AGPL-3.0-only",
-  "homepage": "https://github.com/banana-live2d/player#readme",
+  "homepage": "https://github.com/banana-live2d/banana-live2d-player#readme",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/banana-live2d/player.git"
+    "url": "git+https://github.com/banana-live2d/banana-live2d-player.git"
   },
-  "bugs": "https://github.com/banana-live2d/player/issues",
+  "bugs": "https://github.com/banana-live2d/banana-live2d-player/issues",
   "keywords": [
     "live2d",
     "avatar",
@@ -63,7 +63,8 @@
     "dev": "tsdown --watch",
     "dev:demo": "vite",
     "knip": "knip",
-    "lint": "eslint --cache",
+    "lint": "oxlint",
+    "lint:fix": "oxlint --fix",
     "prepack": "pnpm run build",
     "release": "bumpp",
     "test": "pnpm run build && vitest",
@@ -72,18 +73,15 @@
     "prepare": "git config core.hooksPath .githooks && simple-git-hooks && skills sync -y"
   },
   "devDependencies": {
-    "@antfu/eslint-config": "catalog:cli",
     "@antfu/ni": "catalog:cli",
     "@antfu/skills": "catalog:agentic",
     "@antfu/utils": "catalog:inlined",
     "@mediapipe/tasks-vision": "catalog:",
     "@types/node": "catalog:types",
     "bumpp": "catalog:cli",
-    "eslint": "catalog:cli",
-    "eslint-plugin-slop": "catalog:cli",
-    "eslint-plugin-sonarjs": "catalog:cli",
     "knip": "catalog:cli",
     "nano-staged": "catalog:cli",
+    "oxlint": "catalog:cli",
     "pinyin-pro": "catalog:",
     "publint": "catalog:cli",
     "simple-git-hooks": "catalog:cli",
@@ -101,6 +99,6 @@
     "pre-commit": "pnpm i --frozen-lockfile --ignore-scripts --offline && pnpm run ci && pnpx nano-staged"
   },
   "nano-staged": {
-    "*.{js,ts,tsx,json,css,md,yaml,vue}": "eslint --fix --no-warn-ignored"
+    "*.{js,mjs,cjs,ts,mts,cts,tsx}": "oxlint --fix"
   }
 }
