@@ -172,17 +172,7 @@ settings:
   excludeLinksFromLockfile: false
 
 catalogs:
-  agentic:
-    '@antfu/skills':
-      specifier: ^0.1.3
-      version: 0.1.3
-    skills:
-      specifier: ^1.9.0
-      version: 1.9.0
   cli:
-    '@antfu/ni':
-      specifier: ^30.6.0
-      version: 30.6.0
     bumpp:
       specifier: ^12.3.0
       version: 12.3.0
@@ -223,10 +213,6 @@ catalogs:
     pinyin-pro:
       specifier: ^3.29.5
       version: 3.29.5
-  inlined:
-    '@antfu/utils':
-      specifier: ^9.3.0
-      version: 9.3.0
   testing:
     tsdown-stale-guard:
       specifier: ^0.1.3
@@ -246,15 +232,6 @@ importers:
 
   .:
     devDependencies:
-      '@antfu/ni':
-        specifier: catalog:cli
-        version: 30.6.0
-      '@antfu/skills':
-        specifier: catalog:agentic
-        version: 0.1.3
-      '@antfu/utils':
-        specifier: catalog:inlined
-        version: 9.3.0
       '@mediapipe/tasks-vision':
         specifier: 'catalog:'
         version: 0.10.35
@@ -282,9 +259,6 @@ importers:
       simple-git-hooks:
         specifier: catalog:cli
         version: 2.14.0
-      skills:
-        specifier: catalog:agentic
-        version: 1.9.0
       taze:
         specifier: catalog:cli
         version: 21.3.0
@@ -316,12 +290,6 @@ packages:
     resolution: {integrity: sha512-vRZX+aPd9UzUMjsCeH0CR4ldbCwwGaKjbotF7PBRyZdbZRZJz3Em+HXUNaxGWcdajRpTBL1HQ0KECudftPs7CQ==}
     engines: {node: '>=20.19.0'}
     hasBin: true
-
-  '@antfu/skills@0.1.3':
-    resolution: {integrity: sha512-+Esop87Jl+g4xAC/vO6V1UdO3nRFYzpFvEjUIdHfXZ1UXOdgBmNji2dH52WAOzhfP+TVEjKp6aqb4C0Klin3cg==}
-
-  '@antfu/utils@9.3.0':
-    resolution: {integrity: sha512-9hFT4RauhcUzqOE4f1+frMKLZrgNog5b06I7VmZQV1BkvwvqrbC8EBZf3L1eEL2AKb6rNKjER0sEvJiSP1FXEA==}
 
   '@devframes/service-shiki@1.3.3':
     resolution: {integrity: sha512-bI05xjixdDn94bBn5erCJElR1oCEhSTT0C1nnMVw+s789JASHzIcE3WS8r1w8TPmiKd3IQgYEpq88DxBND8dYQ==}
@@ -513,10 +481,6 @@ packages:
 
   '@henrygd/queue@1.2.0':
     resolution: {integrity: sha512-jW/BLSTpcvExDhqJGxtIPgGr2O0IFF8XUNDwEbfCfhrXT8a4xztQ9Lv6U/vbYzYC0xVWn+3zv6YnLUh3bEFUKA==}
-
-  '@isaacs/fs-minipass@4.0.1':
-    resolution: {integrity: sha512-wgm9Ehl2jpeqP3zw/7mo3kRHFp5MEDhqAdwy1fTGkHAwnkGOVsgpvQhL8B5n1qlb01jV3n/bI0ZfZp5lWA1k4w==}
-    engines: {node: '>=18.0.0'}
 
   '@jridgewell/gen-mapping@0.3.13':
     resolution: {integrity: sha512-2kkt/7niJ6MgEPxF0bYdQ6etZaA+fQvDcLKckhy1yIQOzaoKjBBjSj63/aLVjYE3qhRt5dvM+uUyfCg6UKCBbA==}
@@ -1378,10 +1342,6 @@ packages:
   character-entities-legacy@3.0.0:
     resolution: {integrity: sha512-RpPp0asT/6ufRm//AJVwpViZbGM/MkjQFxJccQRHmISF/22NBtsHqAWmL+/pmkPWoIUJdWyeVleTl1wydHATVQ==}
 
-  chownr@3.0.0:
-    resolution: {integrity: sha512-+IxzY9BZOQd/XuYPRmrvEVjF/nqj5kgT4kEq7VofrDoM1MxoRjEWkrCC3EtLi59TVawxTAn+orJwFQcrqEN1+g==}
-    engines: {node: '>=18'}
-
   comma-separated-tokens@2.0.3:
     resolution: {integrity: sha512-Fu4hJdvzeylCfQPp9SGWidpzrMs7tTrlu6Vb8XGaRGck8QSNZJJp538Wrb60Lax4fPwR64ViY468OIUTbRlGZg==}
 
@@ -1635,14 +1595,6 @@ packages:
     resolution: {integrity: sha512-VP79XUPxV2CigYP3jWwAUFSku2aKqBH7uTAapFWCBqutsbmDo96KY5o8uh6U+/YSIn5OxJnXp73beVkpqMIGhA==}
     engines: {node: '>=18'}
 
-  minipass@7.1.3:
-    resolution: {integrity: sha512-tEBHqDnIoM/1rXME1zgka9g6Q2lcoCkxHLuc7ODJ5BxbP5d4c2Z5cGgtXAku59200Cx7diuHTOYfSBD8n6mm8A==}
-    engines: {node: '>=16 || 14 >=14.17'}
-
-  minizlib@3.1.0:
-    resolution: {integrity: sha512-KZxYo1BUkWD2TVFLr0MQoM8vUUigWD3LlD83a/75BqC+4qE0Hb1Vo5v1FgcfaNXvfXzr+5EhQ6ing/CaBijTlw==}
-    engines: {node: '>= 18'}
-
   mri@1.2.0:
     resolution: {integrity: sha512-tzzskb3bG8LvYGFF/mDTpq3jpI6Q9wc3LEmBaghu+DdCssd1FakN7Bc0hVNmEyGq1bq3RgfkCb3cmQLpNPOroA==}
     engines: {node: '>=4'}
@@ -1806,11 +1758,6 @@ packages:
     resolution: {integrity: sha512-kkTORPAuxQz2g1QUuN0J8yGWT28tjGBfPOdJ4xT7Vbeu30veKUZQIoID2qGgCDAakaQn59UeZJJ4cFGB8PVP2A==}
     hasBin: true
 
-  skills@1.9.0:
-    resolution: {integrity: sha512-8p27fa6SnpDLrGIpqbhNIHg8+uukR2lg/0qDoKPk85pU3/zyXiU67tEjvXHLrzybBefIAWpWZ2Oc+enlvSSVqg==}
-    engines: {node: '>=22.20.0'}
-    hasBin: true
-
   smol-toml@1.9.1:
     resolution: {integrity: sha512-j7WyPdf0CJoutMzMoPLF/bVXHtKZIT9Rb4eGeEbWw8X2t5oirjPgpL+OpaENZrILYaXqYwnVH+qgUwVbl+pUJQ==}
     engines: {node: '>= 18'}
@@ -1836,10 +1783,6 @@ packages:
   strip-json-comments@5.0.3:
     resolution: {integrity: sha512-1tB5mhVo7U+ETBKNf92xT4hrQa3pm0MZ0PQvuDnWgAAGHDsfp4lPSpiS6psrSiet87wyGPh9ft6wmhOMQ0hDiw==}
     engines: {node: '>=14.16'}
-
-  tar@7.5.22:
-    resolution: {integrity: sha512-MFO/QzvtAOmJbkhOaCTvbGcFN9L9b+JunIsDwaKljSOdcLMea3NJ1k9Usz/rjdfSXTq4dfzfeS7W4p4YOAAHeA==}
-    engines: {node: '>=18'}
 
   taze@21.3.0:
     resolution: {integrity: sha512-9l1x5+weSLJvxO0ImL8hIukVbmNSotTS0Fe47J8TRucL+3htVIzh53YRMqQldsqYXHsBH90bca3LoXN1cLV6Ng==}
@@ -2106,10 +2049,6 @@ packages:
     engines: {node: '>=20.11'}
     hasBin: true
 
-  yallist@5.0.0:
-    resolution: {integrity: sha512-YgvUTfwqyc7UXVMrB+SImsVYSmTS8X/tSrtdNZMImM+n7+QTriRXyXim0mBrTXNeqzVF0KWGgHPeiyViFFrNDw==}
-    engines: {node: '>=18'}
-
   yaml@2.9.1:
     resolution: {integrity: sha512-3NxN8+78OdzbT7C/WjGsyfPAtJaN3FNDsWxv7Y7mcDsT/oOmgW8BpyQQFFBnvZE3j9Y2Sdz1ULFLezL7Eb2yFw==}
     engines: {node: '>= 14.6'}
@@ -2135,10 +2074,6 @@ snapshots:
       package-manager-detector: 1.9.0
       tinyexec: 1.3.1
       tinyglobby: 0.2.17
-
-  '@antfu/skills@0.1.3': {}
-
-  '@antfu/utils@9.3.0': {}
 
   '@devframes/service-shiki@1.3.3(devframe@1.3.3(cac@7.1.0)(srvx@1.0.8))':
     dependencies:
@@ -2272,10 +2207,6 @@ snapshots:
     optional: true
 
   '@henrygd/queue@1.2.0': {}
-
-  '@isaacs/fs-minipass@4.0.1':
-    dependencies:
-      minipass: 7.1.3
 
   '@jridgewell/gen-mapping@0.3.13':
     dependencies:
@@ -2806,8 +2737,6 @@ snapshots:
 
   character-entities-legacy@3.0.0: {}
 
-  chownr@3.0.0: {}
-
   comma-separated-tokens@2.0.3: {}
 
   convert-source-map@2.0.0: {}
@@ -3067,12 +2996,6 @@ snapshots:
 
   mimic-function@5.0.1: {}
 
-  minipass@7.1.3: {}
-
-  minizlib@3.1.0:
-    dependencies:
-      minipass: 7.1.3
-
   mri@1.2.0: {}
 
   nano-staged@1.0.2: {}
@@ -3321,12 +3244,6 @@ snapshots:
 
   simple-git-hooks@2.14.0: {}
 
-  skills@1.9.0:
-    dependencies:
-      nostics: 1.3.0
-      tar: 7.5.22
-      yaml: 2.9.1
-
   smol-toml@1.9.1: {}
 
   source-map-js@1.2.2: {}
@@ -3343,14 +3260,6 @@ snapshots:
       character-entities-legacy: 3.0.0
 
   strip-json-comments@5.0.3: {}
-
-  tar@7.5.22:
-    dependencies:
-      '@isaacs/fs-minipass': 4.0.1
-      chownr: 3.0.0
-      minipass: 7.1.3
-      minizlib: 3.1.0
-      yallist: 5.0.0
 
   taze@21.3.0:
     dependencies:
@@ -3564,8 +3473,6 @@ snapshots:
   webpack-virtual-modules@0.6.2: {}
 
   why-is-node-running@3.2.1: {}
-
-  yallist@5.0.0: {}
 
   yaml@2.9.1: {}
 

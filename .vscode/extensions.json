@@ -1,6 +1,5 @@
 {
   "recommendations": [
-    "oxc.oxc-vscode",
-    "antfu.pnpm-catalog-lens"
+    "oxc.oxc-vscode"
   ]
 }

@@ -70,12 +70,9 @@
     "test": "pnpm run build && vitest",
     "typecheck": "tsc",
     "ci": "pnpm run typecheck && pnpm run build && vitest run",
-    "prepare": "git config core.hooksPath .githooks && simple-git-hooks && skills sync -y"
+    "prepare": "git config core.hooksPath .githooks && simple-git-hooks"
   },
   "devDependencies": {
-    "@antfu/ni": "catalog:cli",
-    "@antfu/skills": "catalog:agentic",
-    "@antfu/utils": "catalog:inlined",
     "@mediapipe/tasks-vision": "catalog:",
     "@types/node": "catalog:types",
     "bumpp": "catalog:cli",
@@ -85,7 +82,6 @@
     "pinyin-pro": "catalog:",
     "publint": "catalog:cli",
     "simple-git-hooks": "catalog:cli",
-    "skills": "catalog:agentic",
     "taze": "catalog:cli",
     "tsdown": "catalog:cli",
     "tsdown-stale-guard": "catalog:testing",
