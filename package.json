@@ -1,7 +1,7 @@
 {
   "name": "banana-live2d-player",
   "type": "module",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "packageManager": "pnpm@12.21.0",
   "description": "Zero-dependency WebGL2 2.5D character player with physics, lip sync, and optional face tracking.",
   "license": "AGPL-3.0-only",
