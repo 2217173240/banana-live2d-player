@@ -1,6 +1,19 @@
 # banana-live2d-player
 
+[![npm version](https://img.shields.io/npm/v/banana-live2d-player)](https://www.npmjs.com/package/banana-live2d-player)
+[![license](https://img.shields.io/npm/l/banana-live2d-player)](./LICENSE.md)
+[![CI](https://github.com/banana-live2d/banana-live2d-player/actions/workflows/ci.yml/badge.svg)](https://github.com/banana-live2d/banana-live2d-player/actions/workflows/ci.yml)
+
 Zero-dependency WebGL2 2.5D character player with spring-pendulum physics, lip sync, and optional face tracking.
+
+## Features
+
+- **Zero runtime dependencies** in the core bundle (`banana-live2d-player`).
+- **WebGL2 2.5D renderer** (`Live2DWebGLRenderer`) with 9-axis head turns, eye/mouth deformation, part visibility/opacity controls, and transparent canvas compositing.
+- **Spring-pendulum physics** (`Live2DPhysicsEngine`) for hair, ears, cloth, eye jelly, automatic breathing, and auto-blink.
+- **Framework-free player** (`CuteRigPlayer` / `createPlayer`) with smooth expression blending, cursor follow, and deterministic `step(dt)` execution for custom loops or headless testing.
+- **Tree-shakeable subpath exports** for core rendering, lip sync (`/lipsync`), and face/gyro tracking (`/tracking`).
+- **Full TypeScript support** with ESM output and bundled `.d.ts` declarations.
 
 ## Installation
 
@@ -10,20 +23,18 @@ pnpm add banana-live2d-player
 npm install banana-live2d-player
 ```
 
-Optional peer dependencies:
+### Optional Peer Dependencies
 
-- `@mediapipe/tasks-vision` — required only if you use `WebcamFaceTracker` from `banana-live2d-player/tracking`
-- `pinyin-pro` — required only if you use Chinese text-to-viseme alignment from `banana-live2d-player/lipsync`
+Only install these if you use the corresponding optional feature:
+
+| Package | Version | Used by |
+| --- | --- | --- |
+| `@mediapipe/tasks-vision` | `>=0.10.0` | `WebcamFaceTracker` in `banana-live2d-player/tracking` |
+| `pinyin-pro` | `>=3.0.0` | Chinese text-to-viseme alignment (`buildVisemeTimeline`) in `banana-live2d-player/lipsync` |
 
 ```bash
 pnpm add @mediapipe/tasks-vision pinyin-pro
 ```
-
-## Entry Points
-
-- `banana-live2d-player` — Core WebGL2 renderer, physics engine, rig manifest parser, URL loader, and framework-free `CuteRigPlayer` / `createPlayer` (0 runtime dependencies).
-- `banana-live2d-player/lipsync` — Web Audio API lip-sync analyzer & viseme timeline alignment (optional peer: `pinyin-pro` for Chinese text-to-viseme).
-- `banana-live2d-player/tracking` — Webcam ARKit 52 face tracker, gyro tracker, and iPhone VTS bridge helpers (optional peer: `@mediapipe/tasks-vision`).
 
 ## Quick Start
 
@@ -31,22 +42,184 @@ pnpm add @mediapipe/tasks-vision pinyin-pro
 import { createPlayer } from 'banana-live2d-player'
 
 const canvas = document.querySelector<HTMLCanvasElement>('#stage')!
+
 const player = await createPlayer(canvas, {
   rigUrl: 'https://cdn.example.com/models/character/rig.json',
   autoBlink: true,
   autoBreath: true,
   cursorFollow: true,
+  view: { zoom: 1.0, panY: -0.04 },
 })
 
+// Switch expressions smoothly
 player.setExpression('happy')
-player.setView({ zoom: 1.1, panY: -0.04 })
+
+// Adjust camera framing
+player.setView({ zoom: 1.15, panX: 0, panY: -0.06 })
+
+// Override individual Live2D parameters
+player.setParam('ParamMouthOpenY', 0.6)
+
+// Clean up WebGL resources and event listeners when unmounting
+// player.destroy()
 ```
 
-## Scripts
+## Subpath Entry Points
+
+### 1. Core — `banana-live2d-player`
+
+Exports `createPlayer`, `CuteRigPlayer`, `Live2DWebGLRenderer`, `Live2DPhysicsEngine`, `loadRigFromUrl`, `parseRigManifest`, `deriveRigCapabilities`, role/anchor helpers, and all core TypeScript types.
+
+For custom animation loops or deterministic frame stepping, disable `autoPlay` and call `step(dtSec)` manually:
+
+```ts
+import { createPlayer } from 'banana-live2d-player'
+
+const player = await createPlayer(canvas, {
+  rigUrl: '/models/character/rig.json',
+  autoPlay: false,
+})
+
+player.step(1 / 60)
+```
+
+### 2. Lip Sync — `banana-live2d-player/lipsync`
+
+**Live microphone lip sync (`AudioLipSyncAnalyzer`):**
+
+```ts
+import { AudioLipSyncAnalyzer } from 'banana-live2d-player/lipsync'
+
+const mic = new AudioLipSyncAnalyzer()
+await mic.start()
+
+function tick() {
+  if (!mic.isRunning()) return
+  player.setParam('ParamMouthOpenY', mic.getMouthOpen())
+  requestAnimationFrame(tick)
+}
+tick()
+
+// Later:
+// mic.stop()
+```
+
+**Offline audio & text viseme alignment (`buildVisemeTimeline`, `analyzeAudioBuffer`, `alignTimelineToAudio`):**
+
+```ts
+import {
+  alignTimelineToAudio,
+  analyzeAudioBuffer,
+  buildVisemeTimeline,
+  findSegmentAt,
+} from 'banana-live2d-player/lipsync'
+
+const analysis = analyzeAudioBuffer(audioBuffer)
+const rawTimeline = await buildVisemeTimeline('Hello world!')
+const aligned = alignTimelineToAudio(rawTimeline, analysis)
+
+// Look up active viseme at playback time (ms)
+const seg = findSegmentAt(aligned, currentTimeMs)
+```
+
+### 3. Face & Motion Tracking — `banana-live2d-player/tracking`
+
+**Webcam ARKit 52 tracking (`WebcamFaceTracker`):**
+
+Requires `@mediapipe/tasks-vision`.
+
+```ts
+import { WebcamFaceTracker } from 'banana-live2d-player/tracking'
+
+const tracker = new WebcamFaceTracker({
+  // Optional: override default MediaPipe CDN paths for self-hosting
+  // wasmPath: '/mediapipe/wasm',
+  // modelAssetPath: '/mediapipe/face_landmarker.task',
+})
+
+await tracker.start(videoEl)
+tracker.calibrateNeutral()
+
+// Inside your render loop:
+const { params } = tracker.step(trackingConfig)
+if (params) {
+  player.setParams(params)
+}
+
+// Later:
+// tracker.stop()
+```
+
+**Mobile gyroscope tracking (`DeviceGyroTracker`):**
+
+```ts
+import { DeviceGyroTracker } from 'banana-live2d-player/tracking'
+
+const gyro = new DeviceGyroTracker()
+const res = await gyro.start()
+
+if (res.ok) {
+  const { params } = gyro.step(1 / 60)
+  player.setParams(params)
+}
+
+// Later:
+// gyro.stop()
+```
+
+Also exports `IPhoneVtsTracker` for iPhone VTube Studio bridge telemetry and pure ARKit/eye/mouth/head mapping helpers.
+
+## API Reference
+
+### `CuteRigPlayerOptions`
+
+| Option | Type | Default | Description |
+| --- | --- | --- | --- |
+| `rigUrl` | `string` | — | URL to `rig.json` loaded automatically by `createPlayer` |
+| `manifest` | `RigManifest` | — | Pre-parsed `RigManifest` loaded automatically by `createPlayer` |
+| `renderConfig` | `CharacterRenderConfig` | — | Character render tuning (hair hang, bangs shadow, etc.) |
+| `physicsConfig` | `Partial<PhysicsConfig>` | — | Physics overrides (stiffness, damping, blink interval, etc.) |
+| `renderOptions` | `Partial<RenderOptions>` | — | Visual options (`backgroundStyle`, wireframe/pivot debug, etc.) |
+| `view` | `PlayerViewOptions` | `{ zoom: 1, panX: 0, panY: -0.04 }` | Initial camera framing (`zoom`, `panX`, `panY`) |
+| `autoBlink` | `boolean` | `true` | Enable automatic blinking |
+| `autoBreath` | `boolean` | `true` | Enable automatic breathing |
+| `cursorFollow` | `boolean` | `true` | Automatically follow pointer movement on `window` |
+| `autoPlay` | `boolean` | `true` | Start `requestAnimationFrame` loop automatically in `createPlayer` |
+| `resolveAssetUrl` | `(src, part) => string` | — | Custom resolver for part image URLs |
+| `loadImage` | `(url) => Promise<HTMLImageElement>` | — | Custom image loader (e.g. Blob / cached textures) |
+| `fetch` | `typeof fetch` | `globalThis.fetch` | Custom `fetch` implementation for `loadRigUrl` |
+| `onError` | `(error: unknown) => void` | — | Hook for errors thrown during the animation loop |
+| `renderer` | `PlayerRendererLike` | `Live2DWebGLRenderer` | Custom or headless renderer backend |
+
+### `CuteRigPlayer` Methods
+
+| Method | Description |
+| --- | --- |
+| `loadRigUrl(rigUrl, options?)` | Fetch, validate, and load a `rig.json` manifest from URL |
+| `loadManifest(manifest, renderConfig?, signal?)` | Load a pre-parsed `RigManifest` directly |
+| `setExpression(id)` / `getExpressions()` / `getActiveExpression()` | Blend to an expression preset (`null` or `'neutral'` resets) |
+| `setParam(id, value)` / `setParams(patch)` / `clearParamOverrides()` | Apply or clear manual Live2D parameter overrides |
+| `setCursor(x, y)` / `setCursorFollow(enabled)` | Manually set normalized gaze target `[-1, 1]` or toggle pointer tracking |
+| `setView({ zoom?, panX?, panY? })` | Update camera zoom (`0.25..4.0`) and pan (`-2..2`) |
+| `setPhysicsConfig(patch)` / `setRenderOptions(patch)` | Update physics or renderer options at runtime |
+| `setPartState(partId, { visible?, opacity? })` | Toggle visibility or opacity (`0..1`) of an individual part |
+| `getParams()` | Return a snapshot of the latest solved `ParamValues` |
+| `step(dtSec, nowSec?)` | Advance cursor, expressions, physics, and render a single frame |
+| `play()` / `pause()` / `isPlaying()` | Control the internal `requestAnimationFrame` loop |
+| `destroy()` | Stop animation, detach listeners, abort pending loads, and dispose WebGL resources |
+
+## Browser Requirements
+
+- **Core renderer**: Any modern browser with **WebGL2** support (Chrome, Safari, Firefox, Edge).
+- **Lip sync**: Requires **Web Audio API** (`AudioContext`, `navigator.mediaDevices.getUserMedia` for live microphone).
+- **Tracking**: Requires HTTPS for webcam (`getUserMedia`) and mobile motion sensors (`DeviceOrientationEvent`).
+
+## Development
 
 ```bash
 pnpm run lint        # Lint with oxlint
-pnpm run typecheck   # TypeScript check
+pnpm run lint:fix    # Auto-fix lint issues with oxlint
+pnpm run typecheck   # TypeScript typecheck
 pnpm run build       # Build ESM + .d.ts + publint check via tsdown
 pnpm run test --run  # Run Vitest unit & API snapshot tests
 pnpm run dev:demo    # Launch standalone vanilla HTML demo (port 5174)
@@ -54,4 +227,4 @@ pnpm run dev:demo    # Launch standalone vanilla HTML demo (port 5174)
 
 ## License
 
-AGPL-3.0-only (see [LICENSE.md](./LICENSE.md)).
+[AGPL-3.0-only](./LICENSE.md)
