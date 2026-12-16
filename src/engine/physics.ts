@@ -1,0 +1,498 @@
+import { MultiPendulumChain } from './bezierWarp.ts';
+import {
+  createDefaultParams,
+  type ParamValues,
+  type PhysicsConfig,
+  type PhysicsExternalForce,
+} from '../types/live2d.ts';
+import {
+  DEFAULT_PHYSICS_CHAINS,
+  physicsParamCenter,
+  physicsParamRange,
+  type PhysicsChainSpec,
+  type PhysicsSignal,
+} from './physicsChains.ts';
+import type { HairPhysicsTuning } from '../characters/types.ts';
+
+/**
+ * Secondary-Motion Physics Engine
+ *
+ * Our own coupled multi-stage pendulum chains:
+ * - 2-step Bangs chain
+ * - 3-step Side Hair chain (mid + trailing sky-cyan tips)
+ * - 3-step Back Hair chain (mid + trailing fluffy tips)
+ * - 2-step High-Bounce Ahoge chain
+ * - 2-step Cybernetic Cat-Ear metallic spring
+ * - 2D Liquid "Eye Jelly" X/Y wobble oscillator (for glossy iris highlights)
+ * - High-frequency Outer Eyelash Wing micro-wiggle
+ * - 2-step Heavy Pleated Skirt cloth pendulum
+ * - 3-step Light Dangling Ribbon & Hip Pouch pendulum
+ * - 3-step Aquatic Whale Tail coupled S-wave pendulum (Dafeiyu)
+ * - Smooth Shoulder/Sleeve Arm follow-through
+ * - 2D under-damped Bust spring (drives the renderer's local chest mesh-deform field)
+ */
+/** A frame longer than this many physics steps drops the rest (no spiral after a stall). */
+const MAX_STEPS_PER_FRAME = 8;
+
+/** The fastest body shift the bust reacts to, in parameter units a second. */
+const MAX_SHIFT_SPEED = 8;
+const BODY_SHIFT_PARAMS = ['ParamBodyPosX', 'ParamBodyPosY', 'ParamBodyPosZ'] as const;
+
+/** How far the body is shifted along one axis (0 x, 1 y, 2 z). A value that is not a number counts as none. */
+function bodyShift(params: ParamValues, axis: number): number {
+  const shift = params[BODY_SHIFT_PARAMS[axis]];
+  return Number.isFinite(shift) ? shift : 0;
+}
+
+/** Parameters the physics writes: every chain output plus the bust spring. */
+function outputIdsOf(specs: readonly PhysicsChainSpec[]): string[] {
+  return [
+    ...new Set([
+      ...specs.flatMap((c) => c.outputs.map((o) => o.param)),
+      'ParamBustX',
+      'ParamBustY',
+    ]),
+  ];
+}
+
+export class Live2DPhysicsEngine {
+  private chainSpecs: readonly PhysicsChainSpec[] = DEFAULT_PHYSICS_CHAINS;
+  private chains: MultiPendulumChain[] = DEFAULT_PHYSICS_CHAINS.map(
+    (c) => new MultiPendulumChain(c.nodes.map((n) => ({ ...n })))
+  );
+  /** Previous step's parameter values (for `move` inputs). */
+  private prevParams: Record<string, number> = {};
+  /** Fixed physics step (s); 1/60 unless the rig sets physics.fps. */
+  private stepSec = 1 / 60;
+  private accumulator = 0;
+  /** Simulation clock: advances by stepSec per step (breeze, water wave). */
+  private simTime = 0;
+  private stepInput: ParamValues = createDefaultParams();
+  private lastStepInput: Record<string, number> | null = null;
+  /** Latest physics outputs, shown until the next step. */
+  private physicsOut: Record<string, number> = {};
+  private physicsPrevOut: Record<string, number> = {};
+  private outputIds: string[] = outputIdsOf(DEFAULT_PHYSICS_CHAINS);
+  /** Diagnostics: largest move input (after weights, before limit) seen per chain since setChains. */
+  public readonly impulsePeak: Record<string, number> = {};
+
+  // Bust 2D spring state (normalized offsets; +Y = sag down in canvas space)
+  private bustX = 0;
+  private bustVX = 0;
+  private bustY = 0;
+  private bustVY = 0;
+  private prevBodyY = 0;
+  private prevBreath = 0.5;
+
+  private prevAngleX = 0;
+  private prevAngleY = 0;
+  private prevBodyX = 0;
+  private prevBodyZ = 0;
+  /** Where the body stood (ParamBodyPosX, Y, Z) at the last step, and how fast it was shifting then. */
+  private readonly shiftWas = [0, 0, 0];
+  private readonly shiftSpeed = [0, 0, 0];
+  private prevInitialized = false;
+
+  private elapsed = 0;
+  private hairDampingScale = 1;
+  private hairImpulseScale = 1;
+  private blinkTimer = 2.4;
+  private blinkPhase = -1;
+  private stageScratch = new Float32Array(4);
+  private outParams: ParamValues = createDefaultParams();
+
+  /**
+   * Per-character hair tuning from the pack's `render.hairPhysics`, on top of the user's
+   * PhysicsConfig. Pass undefined to go back to the shared defaults.
+   */
+  public setHairTuning(tuning: HairPhysicsTuning | undefined): void {
+    const d = tuning && Number.isFinite(tuning.damping) ? tuning.damping : 1;
+    const i = tuning && Number.isFinite(tuning.impulse) ? tuning.impulse : 1;
+    this.hairDampingScale = Math.max(0.05, Math.min(4, d));
+    this.hairImpulseScale = Math.max(0, Math.min(2, i));
+  }
+
+  /**
+   * Pendulum chains from the rig (`physics.chains`). Pass null/undefined for the built-in
+   * defaults. Rebuilds the chains from rest.
+   */
+  public setChains(
+    specs: readonly PhysicsChainSpec[] | null | undefined,
+    fps?: number | null
+  ): void {
+    this.chainSpecs = specs ?? DEFAULT_PHYSICS_CHAINS;
+    this.chains = this.chainSpecs.map(
+      (c) => new MultiPendulumChain(c.nodes.map((n) => ({ ...n })))
+    );
+    this.outputIds = outputIdsOf(this.chainSpecs);
+    for (const k of Object.keys(this.impulsePeak)) delete this.impulsePeak[k];
+    this.stepSec = 1 / (fps && fps > 0 ? fps : 60);
+    this.prevParams = {};
+    this.clearSteps();
+  }
+
+  private clearSteps(): void {
+    this.accumulator = 0;
+    this.lastStepInput = null;
+    this.physicsOut = {};
+    this.physicsPrevOut = {};
+  }
+
+  public reset(): void {
+    for (const chain of this.chains) chain.reset();
+    this.bustX = 0;
+    this.bustVX = 0;
+    this.bustY = 0;
+    this.bustVY = 0;
+    this.prevInitialized = false;
+    this.prevParams = {};
+    this.clearSteps();
+    this.blinkPhase = -1;
+    this.blinkTimer = 2.2;
+  }
+
+  public update(
+    dtRaw: number,
+    input: ParamValues,
+    config: PhysicsConfig,
+    allowAutoBlink: boolean,
+    externalForce?: PhysicsExternalForce
+  ): ParamValues {
+    const dt = Math.min(Math.max(dtRaw, 0.001), 0.05);
+    this.elapsed += dt;
+
+    const out = this.outParams;
+    Object.assign(out, input);
+
+    // 1. Natural Breathing cycle
+    if (config.breathEnabled) {
+      const wave = 0.5 + 0.5 * Math.sin(this.elapsed * 1.82 * config.breathSpeed);
+      out.ParamBreath = Math.min(1, Math.max(0, wave * Math.min(1.4, config.breathAmp)));
+    }
+
+    // 2. Cybernetic Cat-Ear LED subtle alive pulse
+    if (config.ledPulse) {
+      const pulse = 0.09 * Math.sin(this.elapsed * 2.55) + 0.03 * Math.sin(this.elapsed * 5.2);
+      out.ParamCatEarGlow = Math.max(0, Math.min(1.5, out.ParamCatEarGlow + pulse));
+    }
+
+    // 3. Natural Asymmetric Anime Auto-Blink (occasional double-blink!)
+    if (config.autoBlink && allowAutoBlink) {
+      if (this.blinkPhase < 0) {
+        this.blinkTimer -= dt;
+        if (this.blinkTimer <= 0) {
+          this.blinkPhase = 0;
+          const isDoubleBlink = Math.random() < 0.16;
+          const jitter = 0.65 + Math.random() * 0.7;
+          this.blinkTimer = isDoubleBlink ? 0.28 : Math.max(1.2, config.blinkInterval * jitter);
+        }
+      } else {
+        const blinkDuration = 0.19;
+        this.blinkPhase += dt / blinkDuration;
+        if (this.blinkPhase >= 1) {
+          this.blinkPhase = -1;
+        } else {
+          const p = this.blinkPhase;
+          const closedAmount =
+            p < 0.36
+              ? Math.sin((p / 0.36) * (Math.PI / 2))
+              : Math.cos(((p - 0.36) / 0.64) * (Math.PI / 2));
+          const mult = Math.max(0, 1 - closedAmount);
+          out.ParamEyeLOpen *= mult;
+          out.ParamEyeROpen *= mult;
+        }
+      }
+    }
+
+    // 4. Pendulum chains and bust spring, on a fixed time step (see stepPhysics).
+    if (config.enabled) {
+      this.accumulator += dt;
+      let steps = 0;
+      while (this.accumulator >= this.stepSec - 1e-9 && steps < MAX_STEPS_PER_FRAME) {
+        this.accumulator -= this.stepSec;
+        steps++;
+      }
+      if (this.accumulator >= this.stepSec) this.accumulator = 0; // a long stall: drop the backlog
+      const frame = out as unknown as Record<string, number>;
+      if (steps > 0) {
+        const from = this.lastStepInput;
+        for (let s = 1; s <= steps; s++) {
+          // Each step reads the inputs at its own time: between the last frame and this one.
+          const a = Math.min(1, (dt - this.accumulator - (steps - s) * this.stepSec) / dt);
+          const stepIn = this.stepInput as unknown as Record<string, number>;
+          if (!from || a === 1) Object.assign(stepIn, frame);
+          else {
+            for (const key in frame) {
+              const v = frame[key];
+              const f = from[key];
+              stepIn[key] = typeof v === 'number' && typeof f === 'number' ? f + (v - f) * a : v;
+            }
+          }
+          this.simTime += this.stepSec;
+          this.stepPhysics(this.stepSec, this.stepInput, config, externalForce);
+          for (const id of this.outputIds) {
+            this.physicsPrevOut[id] = this.physicsOut[id] ?? stepIn[id];
+            this.physicsOut[id] = stepIn[id];
+          }
+        }
+      }
+      this.lastStepInput = { ...frame };
+      // This frame is `accumulator` seconds past the last step: extend the last step's motion
+      // by that much (exactly the step's state when the frame lands on a step, as at 60 fps).
+      const ahead = this.accumulator > 1e-9 ? this.accumulator / this.stepSec : 0;
+      for (const id of this.outputIds) {
+        const v = this.physicsOut[id];
+        if (v === undefined) continue;
+        const p = this.physicsPrevOut[id] ?? v;
+        // Never past the range the step itself could produce (chains +-1.25, bust tanh +-1).
+        const lim = id === 'ParamBustX' || id === 'ParamBustY' ? 1 : 1.25;
+        frame[id] = ahead ? Math.max(-lim, Math.min(lim, v + (v - p) * ahead)) : v;
+      }
+    } else {
+      // Drop the spring state too, so re-enabling starts from rest instead of a frozen jolt.
+      this.bustX = this.bustVX = this.bustY = this.bustVY = 0;
+      out.ParamBustX = 0;
+      out.ParamBustY = 0;
+      this.accumulator = 0;
+      this.clearSteps();
+      this.prevInitialized = false;
+      this.prevParams = {};
+    }
+
+    return out;
+  }
+
+  /**
+   * One fixed physics step: chains and bust advance by dt with the parameters in `out`, and their
+   * outputs are written back into `out`. Velocities are measured between consecutive steps.
+   */
+  private stepPhysics(
+    dt: number,
+    out: ParamValues,
+    config: PhysicsConfig,
+    externalForce?: PhysicsExternalForce
+  ): void {
+    if (!this.prevInitialized) {
+      this.prevAngleX = out.ParamAngleX;
+      this.prevAngleY = out.ParamAngleY;
+      this.prevBodyX = out.ParamBodyAngleX;
+      this.prevBodyZ = out.ParamBodyAngleZ;
+      this.prevBodyY = out.ParamBodyAngleY;
+      this.rememberShift(out);
+      this.prevBreath = out.ParamBreath;
+      this.prevInitialized = true;
+    }
+    const vx = (out.ParamAngleX - this.prevAngleX) / dt;
+    const vy = (out.ParamAngleY - this.prevAngleY) / dt;
+    const vbx = (out.ParamBodyAngleX - this.prevBodyX) / dt;
+    const vbz = (out.ParamBodyAngleZ - this.prevBodyZ) / dt;
+    // How fast the body is shifting on each axis. Capped, so one bad tracker frame cannot throw the chest.
+    for (let axis = 0; axis < 3; axis++) {
+      const speed = (bodyShift(out, axis) - this.shiftWas[axis]) / dt;
+      this.shiftSpeed[axis] = Math.max(-MAX_SHIFT_SPEED, Math.min(MAX_SHIFT_SPEED, speed));
+    }
+
+    // Ambient subtle studio breeze so hair & ribbons never look completely frozen
+    const breeze1 = Math.sin(this.simTime * 1.45) * 0.042 + Math.sin(this.simTime * 2.7) * 0.014;
+    const breeze2 = Math.sin(this.simTime * 1.2 + 0.8) * 0.05;
+    const aquatic =
+      Math.sin(this.simTime * 1.35) * 0.14 +
+      Math.sin(this.simTime * 0.68 + 1.1) * 0.06 +
+      (out.ParamBreath - 0.5) * 0.12;
+
+    // Optional real-device gravity & linear shake contribution (gyro mode)
+    const extGravX =
+      externalForce && Number.isFinite(externalForce.gravityX)
+        ? Math.max(-1.2, Math.min(1.2, externalForce.gravityX))
+        : 0;
+    const extGravY =
+      externalForce && Number.isFinite(externalForce.gravityY)
+        ? Math.max(-1.2, Math.min(1.2, externalForce.gravityY))
+        : 0;
+    const extImpX =
+      externalForce && Number.isFinite(externalForce.impulseX)
+        ? Math.max(-1.5, Math.min(1.5, externalForce.impulseX))
+        : 0;
+    const extImpY =
+      externalForce && Number.isFinite(externalForce.impulseY)
+        ? Math.max(-1.5, Math.min(1.5, externalForce.impulseY))
+        : 0;
+
+    const signals: Record<PhysicsSignal, number> = {
+      breeze1,
+      breeze2,
+      aquatic,
+      gravityX: extGravX,
+      gravityY: extGravY,
+      shakeX: extImpX,
+      shakeY: extImpY,
+    };
+    const params = out as unknown as Record<string, number>;
+    const prev = this.prevParams;
+    for (let ci = 0; ci < this.chainSpecs.length; ci++) {
+      const spec = this.chainSpecs[ci];
+      const gain =
+        spec.intensity === 'cloth'
+          ? config.clothIntensity
+          : spec.intensity === 'jelly'
+            ? config.eyeJellyIntensity
+            : spec.intensity === 'ear'
+              ? config.earBounce
+              : 1;
+      let target = 0;
+      for (const t of spec.angle) {
+        if (t.signal) {
+          target += signals[t.signal] * t.weight;
+        } else {
+          const v = params[t.param!];
+          const c = t.center ?? physicsParamCenter(t.param!);
+          target += ((Number.isFinite(v) ? v - c : 0) / physicsParamRange(t.param!)) * t.weight;
+        }
+      }
+      let impulse = 0;
+      for (const t of spec.move) {
+        if (t.signal) {
+          impulse += signals[t.signal] * t.weight;
+          continue;
+        }
+        const v = params[t.param!];
+        const cur = Number.isFinite(v) ? v : 0;
+        const before = prev[t.param!] ?? cur;
+        let speed = (cur - before) / dt / physicsParamRange(t.param!);
+        if (t.clamp !== undefined) speed = Math.max(-t.clamp, Math.min(t.clamp, speed));
+        if (t.abs) speed = Math.abs(speed);
+        impulse += speed * t.weight;
+      }
+      const peak = this.impulsePeak[spec.id] ?? 0;
+      if (Math.abs(impulse) > peak) this.impulsePeak[spec.id] = Math.abs(impulse);
+      if (spec.limit !== undefined) impulse = Math.max(-spec.limit, Math.min(spec.limit, impulse));
+      const hairTuned = spec.tuning === 'hair';
+      const k = (spec.springs === 'user' ? config.hairStiffness : 1) * spec.stiffness;
+      const d =
+        (spec.springs === 'user' ? config.hairDamping : 1) *
+        spec.damping *
+        (hairTuned ? this.hairDampingScale : 1);
+      this.chains[ci].stepInto(
+        dt,
+        target * gain,
+        impulse * gain * (hairTuned ? this.hairImpulseScale : 1),
+        k,
+        d,
+        this.stageScratch
+      );
+      const mix = spec.mix ?? 1;
+      for (const o of spec.outputs) {
+        const value = mix === 1 ? this.stageScratch[o.node] : this.stageScratch[o.node] * mix;
+        (out as unknown as Record<string, number>)[o.param] =
+          o.clamp !== undefined ? Math.max(-o.clamp, Math.min(o.clamp, value)) : value;
+      }
+    }
+
+    this.stepBust(dt, out, config, vx, vy, vbx, vbz, extGravX, extGravY, extImpX, extImpY);
+    this.prevAngleX = out.ParamAngleX;
+    this.prevAngleY = out.ParamAngleY;
+    this.prevBodyX = out.ParamBodyAngleX;
+    this.prevBodyZ = out.ParamBodyAngleZ;
+    this.prevBodyY = out.ParamBodyAngleY;
+    this.rememberShift(out);
+    this.prevBreath = out.ParamBreath;
+    for (const spec of this.chainSpecs) {
+      for (const t of spec.move) {
+        if (!t.param) continue;
+        const v = (out as unknown as Record<string, number>)[t.param];
+        this.prevParams[t.param] = Number.isFinite(v) ? v : 0;
+      }
+    }
+  }
+
+  /**
+   * Bust physics: an under-damped 2D mass-spring hung from the rib cage.
+   *
+   * The chest is the moving support; the soft tissue lags behind it. Body/breath velocity is
+   * fed in as a driving force (same convention as the hair chains), so steady motion yields a
+   * lag offset and stopping releases a decaying ~2 Hz jiggle. Outputs are normalized offsets in
+   * rest-pose canvas axes (+Y = down) consumed by the renderer's local mesh-deform field.
+   */
+  private rememberShift(out: ParamValues): void {
+    for (let axis = 0; axis < 3; axis++) this.shiftWas[axis] = bodyShift(out, axis);
+  }
+
+  private stepBust(
+    dt: number,
+    out: ParamValues,
+    config: PhysicsConfig,
+    vx: number,
+    vy: number,
+    vbx: number,
+    vbz: number,
+    extGravX = 0,
+    extGravY = 0,
+    extImpX = 0,
+    extImpY = 0
+  ): void {
+    const intensity = Number.isFinite(config.bustIntensity) ? Math.max(0, config.bustIntensity) : 1;
+    if (intensity <= 0.0001) {
+      this.bustX = this.bustVX = this.bustY = this.bustVY = 0;
+      out.ParamBustX = 0;
+      out.ParamBustY = 0;
+      return;
+    }
+    const soft = Number.isFinite(config.bustSoftness)
+      ? Math.max(0.4, Math.min(2, config.bustSoftness))
+      : 1;
+    const vby = (out.ParamBodyAngleY - this.prevBodyY) / dt;
+    const vBreath = (out.ParamBreath - this.prevBreath) / dt;
+
+    const kY = 150 / (soft * soft);
+    const kX = 118 / (soft * soft);
+    const c = 5.2 / soft;
+
+    // The chest lags behind whatever moves it. Rising (the body pitching, a breath in, the body
+    // shifting up or toward the viewer) leaves it low, which is +y; swinging toward +x (the body
+    // turning, rolling or shifting sideways) leaves it toward -x.
+    const [shiftX, shiftY, shiftZ] = this.shiftSpeed;
+    let fy = vby * 2.7 + vBreath * 13 + vy * 0.3 + shiftY * 18 + shiftZ * 11 + extImpY * 22;
+    let fx = -vbx * 1.45 - vbz * 1.8 - vx * 0.25 - shiftX * 16 - extImpX * 18;
+    // Clamp tracker spikes so a single noisy frame can't fling the mesh.
+    const fyMax = kY * 1.4;
+    const fxMax = kX * 1.4;
+    fy = fy > fyMax ? fyMax : fy < -fyMax ? -fyMax : fy;
+    fx = fx > fxMax ? fxMax : fx < -fxMax ? -fxMax : fx;
+
+    // Static gravity sag in the rolled body frame (local gravity gains a +X component).
+    const targetX = (out.ParamBodyAngleZ / 12) * 0.22 + extGravX * 0.26;
+    const targetY = extGravY * 0.16;
+
+    const steps = dt > 0.025 ? 2 : 1;
+    const h = dt / steps;
+    const decay = Math.exp(-c * h);
+    for (let i = 0; i < steps; i++) {
+      this.bustVY += (fy + (targetY - this.bustY) * kY) * h;
+      this.bustVY *= decay;
+      this.bustY += this.bustVY * h;
+      this.bustVX += (fx + (targetX - this.bustX) * kX) * h;
+      this.bustVX *= decay;
+      this.bustX += this.bustVX * h;
+    }
+    const lim = 1.6;
+    if (this.bustY > lim) {
+      this.bustY = lim;
+      this.bustVY *= -0.3;
+    } else if (this.bustY < -lim) {
+      this.bustY = -lim;
+      this.bustVY *= -0.3;
+    }
+    if (this.bustX > lim) {
+      this.bustX = lim;
+      this.bustVX *= -0.3;
+    } else if (this.bustX < -lim) {
+      this.bustX = -lim;
+      this.bustVX *= -0.3;
+    }
+
+    // Pendulum arc: a sideways swing also lifts the tissue a little.
+    const yArc = this.bustY - 0.12 * this.bustX * this.bustX;
+    out.ParamBustX = Math.tanh(this.bustX * intensity);
+    out.ParamBustY = Math.tanh(yArc * intensity);
+  }
+}

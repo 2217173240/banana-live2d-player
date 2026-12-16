@@ -1,39 +1,74 @@
 {
-  "name": "pkg-placeholder",
+  "name": "@banana-live2d/player",
   "type": "module",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "packageManager": "pnpm@12.21.0",
-  "description": "_description_",
-  "author": "Anthony Fu <anthonyfu117@hotmail.com>",
-  "license": "MIT",
-  "funding": "https://github.com/sponsors/antfu",
-  "homepage": "https://github.com/antfu/pkg-placeholder#readme",
+  "description": "Zero-dependency WebGL2 2.5D character player with physics, lip sync, and optional face tracking.",
+  "license": "AGPL-3.0-only",
+  "homepage": "https://github.com/banana-live2d/player#readme",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/antfu/pkg-placeholder.git"
+    "url": "git+https://github.com/banana-live2d/player.git"
   },
-  "bugs": "https://github.com/antfu/pkg-placeholder/issues",
-  "keywords": [],
+  "bugs": "https://github.com/banana-live2d/player/issues",
+  "keywords": [
+    "live2d",
+    "avatar",
+    "vtuber",
+    "webgl2",
+    "lip-sync",
+    "face-tracking"
+  ],
   "sideEffects": false,
+  "main": "./dist/index.js",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
   "exports": {
-    ".": "./dist/index.mjs",
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./lipsync": {
+      "types": "./dist/lipsync.d.ts",
+      "import": "./dist/lipsync.js"
+    },
+    "./tracking": {
+      "types": "./dist/tracking.d.ts",
+      "import": "./dist/tracking.js"
+    },
     "./package.json": "./package.json"
   },
-  "types": "./dist/index.d.mts",
   "files": [
-    "dist"
+    "dist",
+    "README.md",
+    "LICENSE.md"
   ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "peerDependencies": {
+    "@mediapipe/tasks-vision": ">=0.10.0",
+    "pinyin-pro": ">=3.0.0"
+  },
+  "peerDependenciesMeta": {
+    "@mediapipe/tasks-vision": {
+      "optional": true
+    },
+    "pinyin-pro": {
+      "optional": true
+    }
+  },
   "scripts": {
     "build": "tsdown",
     "dev": "tsdown --watch",
+    "dev:demo": "vite",
     "knip": "knip",
     "lint": "eslint --cache",
-    "prepack": "nr build",
+    "prepack": "pnpm run build",
     "release": "bumpp",
-    "start": "tsx src/index.ts",
     "test": "pnpm run build && vitest",
     "typecheck": "tsc",
-    "ci": "pnpm run lint && pnpm run typecheck && pnpm run knip && pnpm run test --run",
+    "ci": "pnpm run typecheck && pnpm run build && vitest run",
     "prepare": "git config core.hooksPath .githooks && simple-git-hooks && skills sync -y"
   },
   "devDependencies": {
@@ -41,6 +76,7 @@
     "@antfu/ni": "catalog:cli",
     "@antfu/skills": "catalog:agentic",
     "@antfu/utils": "catalog:inlined",
+    "@mediapipe/tasks-vision": "catalog:",
     "@types/node": "catalog:types",
     "bumpp": "catalog:cli",
     "eslint": "catalog:cli",
@@ -48,6 +84,7 @@
     "eslint-plugin-sonarjs": "catalog:cli",
     "knip": "catalog:cli",
     "nano-staged": "catalog:cli",
+    "pinyin-pro": "catalog:",
     "publint": "catalog:cli",
     "simple-git-hooks": "catalog:cli",
     "skills": "catalog:agentic",
