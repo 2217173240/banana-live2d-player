@@ -60,7 +60,7 @@ function packageNameOf(spec: string): string {
   return spec.split('/')[0];
 }
 
-test('SDK subpath entries respect zero-dep and lazy optional peer boundaries', () => {
+test('SDK subpath entries respect zero-dep core and lazy subpath dependency boundaries', () => {
   const violations: string[] = [];
 
   for (const entry of ENTRIES) {
@@ -97,7 +97,7 @@ test('SDK subpath entries respect zero-dep and lazy optional peer boundaries', (
             );
           } else if (!typeOnly && !dynamic) {
             violations.push(
-              `[${entry.name}] optional peer "${spec}" must be lazy dynamic or type-only (${rel})`
+              `[${entry.name}] lazy subpath dependency "${spec}" must be lazy dynamic or type-only (${rel})`
             );
           }
         } else {

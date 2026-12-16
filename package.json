@@ -1,7 +1,7 @@
 {
   "name": "banana-live2d-player",
-  "version": "0.2.0",
-  "description": "Zero-dependency WebGL2 2.5D character player with physics, lip sync, and optional face tracking.",
+  "version": "0.2.1",
+  "description": "WebGL2 2.5D character player with spring-pendulum physics, lip sync, and face tracking.",
   "keywords": [
     "avatar",
     "face-tracking",
@@ -65,15 +65,17 @@
     "ci": "pnpm run lint && pnpm run format:check && pnpm run knip && pnpm run typecheck && pnpm run build && vitest run",
     "prepare": "git config core.hooksPath .githooks && simple-git-hooks"
   },
-  "devDependencies": {
+  "dependencies": {
     "@mediapipe/tasks-vision": "catalog:",
+    "pinyin-pro": "catalog:"
+  },
+  "devDependencies": {
     "@types/node": "catalog:types",
     "bumpp": "catalog:cli",
     "knip": "catalog:cli",
     "nano-staged": "catalog:cli",
     "oxfmt": "catalog:cli",
     "oxlint": "catalog:cli",
-    "pinyin-pro": "catalog:",
     "publint": "catalog:cli",
     "simple-git-hooks": "catalog:cli",
     "taze": "catalog:cli",
@@ -84,18 +86,6 @@
     "typescript": "catalog:cli",
     "vite": "catalog:cli",
     "vitest": "catalog:testing"
-  },
-  "peerDependencies": {
-    "@mediapipe/tasks-vision": ">=0.10.0",
-    "pinyin-pro": ">=3.0.0"
-  },
-  "peerDependenciesMeta": {
-    "@mediapipe/tasks-vision": {
-      "optional": true
-    },
-    "pinyin-pro": {
-      "optional": true
-    }
   },
   "simple-git-hooks": {
     "pre-commit": "pnpm i --frozen-lockfile --ignore-scripts --offline && pnpm run ci && pnpx nano-staged"

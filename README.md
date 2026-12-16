@@ -4,11 +4,11 @@
 [![license](https://img.shields.io/npm/l/banana-live2d-player)](./LICENSE.md)
 [![CI](https://github.com/banana-live2d/banana-live2d-player/actions/workflows/ci.yml/badge.svg)](https://github.com/banana-live2d/banana-live2d-player/actions/workflows/ci.yml)
 
-Zero-dependency WebGL2 2.5D character player with spring-pendulum physics, lip sync, and optional face tracking.
+WebGL2 2.5D character player with spring-pendulum physics, lip sync, and face tracking.
 
 ## Features
 
-- **Zero runtime dependencies** in the core bundle (`banana-live2d-player`).
+- **Lightweight core entry**: `banana-live2d-player` and `banana-live2d-player/rig` have zero third-party imports (`@mediapipe/tasks-vision` and `pinyin-pro` are included as dependencies and lazily loaded only when webcam tracking or Chinese viseme alignment is used).
 - **WebGL2 2.5D renderer** (`Live2DWebGLRenderer`) with 9-axis head turns, eye/mouth deformation, part visibility/opacity controls, and transparent canvas compositing.
 - **Spring-pendulum physics** (`Live2DPhysicsEngine`) for hair, ears, cloth, eye jelly, automatic breathing, and auto-blink.
 - **Framework-free player** (`CuteRigPlayer` / `createPlayer`) with smooth expression blending, cursor follow, and deterministic `step(dt)` execution for custom loops or headless testing.
@@ -21,19 +21,6 @@ Zero-dependency WebGL2 2.5D character player with spring-pendulum physics, lip s
 pnpm add banana-live2d-player
 # or
 npm install banana-live2d-player
-```
-
-### Optional Peer Dependencies
-
-Only install these if you use the corresponding optional feature:
-
-| Package | Version | Used by |
-| --- | --- | --- |
-| `@mediapipe/tasks-vision` | `>=0.10.0` | `WebcamFaceTracker` in `banana-live2d-player/tracking` |
-| `pinyin-pro` | `>=3.0.0` | Chinese text-to-viseme alignment (`buildVisemeTimeline`) in `banana-live2d-player/lipsync` |
-
-```bash
-pnpm add @mediapipe/tasks-vision pinyin-pro
 ```
 
 ## Quick Start
@@ -125,8 +112,6 @@ const seg = findSegmentAt(aligned, currentTimeMs)
 ### 3. Face & Motion Tracking — `banana-live2d-player/tracking`
 
 **Webcam ARKit 52 tracking (`WebcamFaceTracker`):**
-
-Requires `@mediapipe/tasks-vision`.
 
 ```ts
 import { WebcamFaceTracker } from 'banana-live2d-player/tracking'
