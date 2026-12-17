@@ -26,20 +26,6 @@ export interface SpeechIsland {
   endMs: number;
   peak: number;
 }
-export interface VisemeSegment {
-  viseme: Viseme;
-  startMs: number;
-  durMs: number;
-  charIndex: number;
-}
-export interface VisemeTimeline {
-  segments: VisemeSegment[];
-  totalMs: number;
-}
-// #endregion
-
-// #region Types
-export type Viseme = 'REST' | 'A' | 'I' | 'U' | 'E' | 'O';
 // #endregion
 
 // #region Classes
@@ -60,11 +46,20 @@ export declare class AudioLipSyncAnalyzer {
 // #region Functions
 export declare function alignTimelineToAudio(_: VisemeTimeline, _: AudioLipAnalysis): VisemeTimeline;
 export declare function analyzeAudioBuffer(_: AudioBuffer, _?: number): AudioLipAnalysis;
-export declare function buildVisemeTimeline(_: string, _?: number): Promise<VisemeTimeline>;
-export declare function concatTimelines(_: VisemeTimeline[]): VisemeTimeline;
 export declare function extractLiveFormantCues(_: Float32Array, _: number): LiveFormantCues;
-export declare function findSegmentAt(_: VisemeTimeline, _: number): VisemeSegment | null;
-export declare function findSegmentByChar(_: VisemeTimeline, _: number): VisemeSegment | null;
 export declare function sampleAudioFrame(_: AudioLipAnalysis, _: number): AudioFrameSample;
-export declare function scaleTimeline(_: VisemeTimeline, _: number): VisemeTimeline;
+// #endregion
+
+// #region Other
+export { buildVisemeTimeline }
+export { BuildVisemeTimelineOptions }
+export { buildVisemeTimelineSync }
+export { concatTimelines }
+export { findSegmentAt }
+export { findSegmentByChar }
+export { PinyinFn }
+export { scaleTimeline }
+export { Viseme }
+export { VisemeSegment }
+export { VisemeTimeline }
 // #endregion

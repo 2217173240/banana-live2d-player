@@ -9,12 +9,14 @@ const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..
 const ENTRIES = [
   { name: 'core', file: path.join(REPO_ROOT, 'src/index.ts') },
   { name: 'lipsync', file: path.join(REPO_ROOT, 'src/lipsync.ts') },
+  { name: 'lipsync-pinyin', file: path.join(REPO_ROOT, 'src/lipsync-pinyin.ts') },
   { name: 'tracking', file: path.join(REPO_ROOT, 'src/tracking.ts') },
+  { name: 'tracking-webcam', file: path.join(REPO_ROOT, 'src/tracking-webcam.ts') },
 ] as const;
 
-const OPTIONAL_ENTRY_PACKAGES = new Map<string, string>([
-  ['@mediapipe/tasks-vision', 'tracking'],
-  ['pinyin-pro', 'lipsync'],
+const OPTIONAL_ENTRY_PACKAGES = new Map<string, readonly string[]>([
+  ['@mediapipe/tasks-vision', ['tracking', 'tracking-webcam']],
+  ['pinyin-pro', ['lipsync', 'lipsync-pinyin']],
 ]);
 
 function extractImports(source: string) {
@@ -88,11 +90,11 @@ test('SDK subpath entries respect zero-dep core and lazy subpath dependency boun
         }
 
         const pkg = packageNameOf(spec);
-        const allowedEntry = OPTIONAL_ENTRY_PACKAGES.get(pkg);
-        if (allowedEntry) {
-          if (entry.name !== allowedEntry) {
+        const allowedEntries = OPTIONAL_ENTRY_PACKAGES.get(pkg);
+        if (allowedEntries) {
+          if (!allowedEntries.includes(entry.name)) {
             violations.push(
-              `[${entry.name}] "${spec}" (${typeOnly ? 'type' : dynamic ? 'dynamic' : 'runtime'}) is only allowed in the ${allowedEntry} entry (${rel})`
+              `[${entry.name}] "${spec}" (${typeOnly ? 'type' : dynamic ? 'dynamic' : 'runtime'}) is only allowed in [${allowedEntries.join(', ')}] (${rel})`
             );
           } else if (!typeOnly && !dynamic) {
             violations.push(

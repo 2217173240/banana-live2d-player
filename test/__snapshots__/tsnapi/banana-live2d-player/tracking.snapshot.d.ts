@@ -204,15 +204,6 @@ export interface TrackingSourceSwitchPlan {
   stopWebcam: boolean;
   resetTelemetry: boolean;
 }
-export interface WebcamFaceTrackerOptions {
-  wasmPath?: string;
-  modelAssetPath?: string;
-}
-export interface WebcamHeadAngles {
-  yawDeg: number;
-  pitchDeg: number;
-  rollDeg: number;
-}
 export interface WebcamUiActiveInput {
   petOpen: boolean;
   petWebcamActive: boolean;
@@ -300,44 +291,6 @@ export declare class IPhoneVtsTracker {
     telemetry: TrackingTelemetry;
   };
 }
-export declare class WebcamFaceTracker {
-  readonly wasmPath: string;
-  readonly modelAssetPath: string;
-  private landmarker;
-  private video;
-  private stream;
-  private running;
-  private sessionSeq;
-  private lastVideoTime;
-  private lastStepMs;
-  private frameCounter;
-  private fpsTimestamp;
-  private currentFps;
-  private calibration;
-  private lastRawPose;
-  private filters;
-  private smoothed;
-  private latestLandmarks;
-  private hasPoseSample;
-  private posZAutoSeeded;
-  constructor(_?: WebcamFaceTrackerOptions);
-  start(_: HTMLVideoElement, _?: string, _?: () => void): Promise<void>;
-  attachVideo(_: HTMLVideoElement): Promise<void>;
-  stop(): void;
-  calibrateNeutral(): void;
-  getLandmarks(): Array<{
-    x: number;
-    y: number;
-    z: number;
-  }>;
-  isRunning(): boolean;
-  step(_: FaceTrackingConfig, _?: {
-    petEyeCompensation?: boolean;
-  }): {
-    params: Partial<ParamValues> | null;
-    telemetry: TrackingTelemetry;
-  };
-}
 // #endregion
 
 // #region Functions
@@ -368,34 +321,6 @@ export declare function mapIphoneHeadAngles(_: {
   pitch: number;
   roll: number;
 }, _: number, _: boolean): IPhoneHeadAngles;
-export declare function mapWebcamBodyPosition(_: {
-  x: number;
-  y: number;
-  z: number;
-}, _: {
-  posX?: number;
-  posY?: number;
-  posZ?: number;
-}, _: number, _: boolean, _?: number): WebcamBodyPosition;
-export declare function mapWebcamHeadAngles(_: {
-  yaw: number;
-  pitch: number;
-  roll: number;
-}, _: {
-  yaw: number;
-  pitch: number;
-  roll: number;
-}, _: number, _: boolean): WebcamHeadAngles;
-export declare function matrixToEulerDeg(_: Float32Array | number[]): {
-  yaw: number;
-  pitch: number;
-  roll: number;
-};
-export declare function matrixToTranslation(_: Float32Array | number[]): {
-  x: number;
-  y: number;
-  z: number;
-};
 export declare function mouthOpenWithTongue(_: number, _: number): number;
 export declare function planTrackingSourceSwitch(_: TrackingSourceSwitchInput): TrackingSourceSwitchPlan;
 export declare function projectAccelToScreen(_: number, _: number, _: number): {
@@ -418,29 +343,31 @@ export declare function writePrivacyWarnDismissed(_?: StorageLike | null): void;
 // #endregion
 
 // #region Variables
-export declare const DEFAULT_MEDIAPIPE_MODEL_PATH: string;
-export declare const DEFAULT_MEDIAPIPE_WASM_PATH: string;
 export declare const PRIVACY_OFF_WARN_DISMISSED_KEY: string;
 // #endregion
 
 // #region Referenced (internal)
 type TrackingSource$1 = 'iphone' | 'webcam';
-interface WebcamBodyPosition {
-  posX: number;
-  posY: number;
-  posZ: number;
-}
 // #endregion
 
 // #region Other
 export { createDefaultTrackingConfig }
 export { DEFAULT_FACE_TRACKING_CONFIG }
+export { DEFAULT_MEDIAPIPE_MODEL_PATH }
+export { DEFAULT_MEDIAPIPE_WASM_PATH }
 export { FaceTrackingConfig }
 export { IPhoneBridgeStatus }
+export { mapWebcamBodyPosition }
+export { mapWebcamHeadAngles }
+export { matrixToEulerDeg }
+export { matrixToTranslation }
 export { mergeTrackingConfig }
 export { PhysicsExternalForce }
 export { SharedStudioControl }
 export { TrackingMode }
 export { TrackingSource }
 export { TrackingTelemetry }
+export { WebcamFaceTracker }
+export { WebcamFaceTrackerOptions }
+export { WebcamHeadAngles }
 // #endregion

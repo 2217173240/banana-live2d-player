@@ -22,7 +22,15 @@ import {
   type RenderOptions,
   type RigManifest,
 } from '../src/index.ts';
-import { analyzeAudioBuffer, AudioLipSyncAnalyzer, scaleTimeline } from '../src/lipsync.ts';
+import {
+  analyzeAudioBuffer,
+  AudioLipSyncAnalyzer,
+  buildVisemeTimeline,
+  buildVisemeTimelineSync,
+  scaleTimeline,
+  type PinyinFn,
+} from '../src/lipsync.ts';
+import { buildChineseVisemeTimeline, loadPinyin } from '../src/lipsync-pinyin.ts';
 import {
   DEFAULT_MEDIAPIPE_MODEL_PATH,
   DEFAULT_MEDIAPIPE_WASM_PATH,
@@ -32,6 +40,11 @@ import {
   createDefaultTrackingConfig,
   mergeTrackingConfig,
 } from '../src/tracking.ts';
+import {
+  DEFAULT_MEDIAPIPE_MODEL_PATH as WEBCAM_MODEL_PATH,
+  DEFAULT_MEDIAPIPE_WASM_PATH as WEBCAM_WASM_PATH,
+  WebcamFaceTracker as WebcamEntryFaceTracker,
+} from '../src/tracking-webcam.ts';
 import { createSyntheticRigRaw } from './helpers/syntheticRig.ts';
 
 function createMinimalRig(): RigManifest {
@@ -313,5 +326,48 @@ describe('core physics & mouth helpers', () => {
     expect(Math.abs(lastRenderedParams!.ParamHairSide1)).toBeGreaterThan(0);
     player.setExternalForce(null);
     player.destroy();
+  });
+
+  it('supports tree-shakeable lipsync/pinyin and tracking/webcam subpaths and custom pinyin injection', async () => {
+    // Pure synchronous viseme timeline (zero pinyin-pro reference)
+    const enTl = buildVisemeTimelineSync('Hello world');
+    expect(enTl.segments.length).toBeGreaterThan(0);
+    expect(enTl.totalMs).toBeGreaterThan(0);
+
+    const jpTl = buildVisemeTimelineSync('こんにちは');
+    expect(jpTl.segments.length).toBeGreaterThan(0);
+
+    // Custom pinyin injection works in both sync and async APIs without calling pinyin-pro
+    let customCalls = 0;
+    const customPinyin: PinyinFn = () => {
+      customCalls++;
+      return ['ma'];
+    };
+    const syncZh = buildVisemeTimelineSync('好', { rate: 1, pinyin: customPinyin });
+    expect(customCalls).toBe(1);
+    expect(syncZh.segments.some((s) => s.viseme === 'A')).toBe(true);
+
+    const asyncZh = await buildVisemeTimeline('好', { rate: 1, pinyin: customPinyin });
+    expect(customCalls).toBe(2);
+    expect(asyncZh).toEqual(syncZh);
+
+    // Passing pinyin: null disables pinyin-pro loading and uses fallback visemes
+    const noPinyin = await buildVisemeTimeline('你好', { pinyin: null });
+    expect(noPinyin.segments.length).toBeGreaterThan(0);
+
+    // Backwards-compatible numeric rate overload
+    const fastEn = await buildVisemeTimeline('Hello', 2);
+    expect(fastEn.totalMs).toBeLessThan(enTl.totalMs);
+
+    // Dedicated lipsync/pinyin subpath
+    const loadedPinyin = await loadPinyin();
+    expect(typeof loadedPinyin).toBe('function');
+    const zhTl = await buildChineseVisemeTimeline('你好');
+    expect(zhTl.segments.length).toBeGreaterThan(0);
+
+    // Dedicated tracking/webcam subpath re-exports the exact same WebcamFaceTracker
+    expect(WebcamEntryFaceTracker).toBe(WebcamFaceTracker);
+    expect(WEBCAM_WASM_PATH).toBe(DEFAULT_MEDIAPIPE_WASM_PATH);
+    expect(WEBCAM_MODEL_PATH).toBe(DEFAULT_MEDIAPIPE_MODEL_PATH);
   });
 });

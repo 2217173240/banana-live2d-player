@@ -20,6 +20,7 @@ export class AudioLipSyncAnalyzer {
 export function alignTimelineToAudio(_, _) {}
 export function analyzeAudioBuffer(_, _) {}
 export async function buildVisemeTimeline(_, _) {}
+export function buildVisemeTimelineSync(_, _) {}
 export function concatTimelines(_) {}
 export function extractLiveFormantCues(_, _) {}
 export function findSegmentAt(_, _) {}

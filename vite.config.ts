@@ -9,8 +9,16 @@ export default defineConfig({
   resolve: {
     alias: [
       {
+        find: 'banana-live2d-player/lipsync/pinyin',
+        replacement: path.resolve(ROOT_DIR, 'src/lipsync-pinyin.ts'),
+      },
+      {
         find: 'banana-live2d-player/lipsync',
         replacement: path.resolve(ROOT_DIR, 'src/lipsync.ts'),
+      },
+      {
+        find: 'banana-live2d-player/tracking/webcam',
+        replacement: path.resolve(ROOT_DIR, 'src/tracking-webcam.ts'),
       },
       {
         find: 'banana-live2d-player/tracking',

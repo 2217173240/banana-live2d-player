@@ -5,7 +5,9 @@ export default defineConfig({
   entry: {
     index: 'src/index.ts',
     lipsync: 'src/lipsync.ts',
+    'lipsync-pinyin': 'src/lipsync-pinyin.ts',
     tracking: 'src/tracking.ts',
+    'tracking-webcam': 'src/tracking-webcam.ts',
   },
   platform: 'browser',
   format: ['esm'],

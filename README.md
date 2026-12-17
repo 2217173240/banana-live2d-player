@@ -12,7 +12,7 @@ WebGL2 2.5D character player with spring-pendulum physics, lip sync, and face tr
 - **WebGL2 2.5D renderer** (`Live2DWebGLRenderer`) with 9-axis head turns, eye/mouth deformation, part visibility/opacity controls, and transparent canvas compositing.
 - **Spring-pendulum physics** (`Live2DPhysicsEngine`) for hair, ears, cloth, eye jelly, automatic breathing, and auto-blink.
 - **Framework-free player** (`CuteRigPlayer` / `createPlayer`) with smooth expression blending, cursor follow, and deterministic `step(dt)` execution for custom loops or headless testing.
-- **Tree-shakeable subpath exports** for core rendering, lip sync (`/lipsync`), and face/gyro tracking (`/tracking`).
+- **Tree-shakeable subpath exports** for core rendering, lip sync (`/lipsync`, `/lipsync/pinyin`), and face/gyro tracking (`/tracking`, `/tracking/webcam`).
 - **Full TypeScript support** with ESM output and bundled `.d.ts` declarations.
 
 ## Installation
@@ -91,30 +91,49 @@ tick()
 // mic.stop()
 ```
 
-**Offline audio & text viseme alignment (`buildVisemeTimeline`, `analyzeAudioBuffer`, `alignTimelineToAudio`):**
+**Offline audio & text viseme alignment (`buildVisemeTimeline`, `buildVisemeTimelineSync`, `analyzeAudioBuffer`, `alignTimelineToAudio`):**
 
 ```ts
 import {
   alignTimelineToAudio,
   analyzeAudioBuffer,
   buildVisemeTimeline,
+  buildVisemeTimelineSync,
   findSegmentAt,
 } from 'banana-live2d-player/lipsync'
 
 const analysis = analyzeAudioBuffer(audioBuffer)
-const rawTimeline = await buildVisemeTimeline('Hello world!')
+
+// Pure synchronous builder (zero `pinyin-pro` reference; ideal for English/Japanese or custom pinyin)
+const latinTimeline = buildVisemeTimelineSync('Hello world!')
+
+// Async builder: accepts `rate` or `{ rate?, pinyin? }` (lazily loads `pinyin-pro` for Chinese if omitted)
+const rawTimeline = await buildVisemeTimeline('你好世界', { rate: 1 })
 const aligned = alignTimelineToAudio(rawTimeline, analysis)
 
 // Look up active viseme at playback time (ms)
 const seg = findSegmentAt(aligned, currentTimeMs)
 ```
 
+For explicit opt-in Chinese pinyin loading, you can also import from `banana-live2d-player/lipsync/pinyin`:
+
+```ts
+import { buildChineseVisemeTimeline, loadPinyin } from 'banana-live2d-player/lipsync/pinyin'
+
+const tl = await buildChineseVisemeTimeline('你好世界')
+// Or inject `pinyin` into `buildVisemeTimelineSync`:
+const pinyin = await loadPinyin()
+const syncTl = buildVisemeTimelineSync('你好世界', { pinyin })
+```
+
 ### 3. Face & Motion Tracking — `banana-live2d-player/tracking`
 
 **Webcam ARKit 52 tracking (`WebcamFaceTracker`):**
 
+You can import `WebcamFaceTracker` from either `banana-live2d-player/tracking` or the dedicated opt-in subpath `banana-live2d-player/tracking/webcam`:
+
 ```ts
-import { WebcamFaceTracker } from 'banana-live2d-player/tracking'
+import { WebcamFaceTracker } from 'banana-live2d-player/tracking/webcam'
 
 const tracker = new WebcamFaceTracker({
   // Optional: override default MediaPipe CDN paths for self-hosting

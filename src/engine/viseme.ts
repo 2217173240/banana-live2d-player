@@ -10,6 +10,22 @@
  * loudness envelope is layered on top.
  */
 
+import { loadPinyin, type PinyinFn } from './pinyinLoader.ts';
+
+export type { PinyinFn } from './pinyinLoader.ts';
+
+export interface BuildVisemeTimelineOptions {
+  /** TTS playback speed multiplier (default `1`, clamped to `0.5..2.5`). */
+  rate?: number;
+  /**
+   * Optional pinyin converter for Chinese characters.
+   * - Pass a `PinyinFn` (e.g. from `banana-live2d-player/lipsync/pinyin`) to avoid auto-loading `pinyin-pro`.
+   * - Pass `null` to skip pinyin conversion and use deterministic CJK fallback visemes.
+   * - Omit (`undefined`) in `buildVisemeTimeline` to lazily load `pinyin-pro` on demand for Chinese text.
+   */
+  pinyin?: PinyinFn | null;
+}
+
 export type Viseme = 'REST' | 'A' | 'I' | 'U' | 'E' | 'O';
 
 export interface VisemeSegment {
@@ -24,19 +40,6 @@ export interface VisemeSegment {
 export interface VisemeTimeline {
   segments: VisemeSegment[];
   totalMs: number;
-}
-
-type PinyinFn = (text: string, options?: Record<string, unknown>) => string[];
-
-let pinyinLoader: Promise<PinyinFn | null> | null = null;
-
-function loadPinyin(): Promise<PinyinFn | null> {
-  if (!pinyinLoader) {
-    pinyinLoader = import('pinyin-pro')
-      .then((mod) => (typeof mod.pinyin === 'function' ? (mod.pinyin as PinyinFn) : null))
-      .catch(() => null);
-  }
-  return pinyinLoader;
 }
 
 const CJK_RE = /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]/;
@@ -423,14 +426,21 @@ function emitLatinWord(b: TimelineBuilder, word: string, startIndex: number, rat
 }
 
 /**
- * Derives a viseme timeline from a piece of text.
- * `rate` matches the TTS speed (1 = normal), durations scale by its inverse.
+ * Pure, synchronous text-to-viseme timeline builder with zero `pinyin-pro` reference.
+ * Pass `options.pinyin` (for example via `loadPinyin()` from `banana-live2d-player/lipsync/pinyin`)
+ * for accurate Chinese pinyin-to-viseme conversion; without it, CJK falls back deterministically
+ * while Latin, Japanese kana, and digits are handled natively.
  */
-export async function buildVisemeTimeline(text: string, rate = 1): Promise<VisemeTimeline> {
+export function buildVisemeTimelineSync(
+  text: string,
+  rateOrOptions: number | BuildVisemeTimelineOptions = 1
+): VisemeTimeline {
+  const rate = typeof rateOrOptions === 'number' ? rateOrOptions : (rateOrOptions.rate ?? 1);
   const safeRate = Math.min(2.5, Math.max(0.5, rate));
   // Kana means Japanese: skip pinyin for kanji (otherwise they would be read with Chinese sounds), use fallback visemes
   const isJapanese = KANA_RE.test(text);
-  const pinyin = isJapanese ? null : await loadPinyin();
+  const pinyin =
+    isJapanese || typeof rateOrOptions === 'number' ? null : (rateOrOptions.pinyin ?? null);
   const b = new TimelineBuilder();
 
   let utf16 = 0;
@@ -484,6 +494,25 @@ export async function buildVisemeTimeline(text: string, rate = 1): Promise<Visem
   flushLatin();
 
   return { segments: b.segments, totalMs: b.t };
+}
+
+/**
+ * Derives a viseme timeline from a piece of text.
+ * Accepts either a numeric `rate` (1 = normal) or `{ rate?, pinyin? }`.
+ * When `pinyin` is omitted and the text contains non-Japanese CJK characters, `pinyin-pro` is loaded lazily.
+ */
+export async function buildVisemeTimeline(
+  text: string,
+  rateOrOptions: number | BuildVisemeTimelineOptions = 1
+): Promise<VisemeTimeline> {
+  const rate = typeof rateOrOptions === 'number' ? rateOrOptions : (rateOrOptions.rate ?? 1);
+  const explicitPinyin = typeof rateOrOptions === 'number' ? undefined : rateOrOptions.pinyin;
+  if (explicitPinyin !== undefined) {
+    return buildVisemeTimelineSync(text, { rate, pinyin: explicitPinyin });
+  }
+  const shouldLoadPinyin = !KANA_RE.test(text) && CJK_RE.test(text);
+  const pinyin = shouldLoadPinyin ? await loadPinyin() : null;
+  return buildVisemeTimelineSync(text, { rate, pinyin });
 }
 
 export function scaleTimeline(tl: VisemeTimeline, factor: number): VisemeTimeline {
