@@ -16,6 +16,19 @@ export interface ArmSwingConfig {
   readonly keepInFrame: boolean;
 }
 
+/** A fitted sleeve is painted at the bottom of the breath. Keep its resting
+ * pose at time zero and avoid adding an inward bias to the hand or its cuff.
+ * Different frequencies, rather than a time offset, separate the two folds. */
+export function sleeveFlutter(time: number, phase: number): number {
+  return (
+    Math.sin(time * (1.32 + 0.18 * phase)) * 0.056 + Math.sin(time * (0.83 - 0.09 * phase)) * 0.037
+  );
+}
+
+export function sleeveBreath(breath: number): number {
+  return 0.021 * breath;
+}
+
 export const DEFAULT_ARM_SWING: ArmSwingConfig = { in: 0.25, out: 0.25, keepInFrame: false };
 
 /**
@@ -84,4 +97,60 @@ export function sampleDrape(
   const top = w[r0 * stride + c0] * (1 - fx) + w[r0 * stride + c0 + 1] * fx;
   const bot = w[(r0 + 1) * stride + c0] * (1 - fx) + w[(r0 + 1) * stride + c0 + 1] * fx;
   return top * (1 - fy) + bot * fy;
+}
+
+/** Preserve the measured small swings. When several springs push in the same
+ * direction, decelerate before the loose edge can fold into the planted arm. */
+export function drapeDrive(input: number): number {
+  const d = Math.abs(input) - 0.42;
+  return d <= 0 ? input : Math.sign(input) * (0.42 + d / (1 + 1.35 * d));
+}
+
+/** Sample a painted drape with a non-negative cubic B-spline. Cache the result at
+ * rest: the weights belong to the cloth and do not slide across it as it bends. */
+export function bindDrape(
+  d: { cols: number; rows: number; weights: number[] },
+  uvs: Float32Array
+): Float32Array {
+  const out = new Float32Array(uvs.length / 2);
+  const stride = d.cols + 1;
+  // A one-cell falloff in the source becomes a visible corner in the
+  // outline of a lifted sleeve. Convolve once in rest space, never on the artwork.
+  let weights = d.weights;
+  for (const step of [1, stride, 1, stride]) {
+    const prev = weights;
+    weights = prev.map((v, i) => {
+      const k = step === 1 ? i % stride : Math.floor(i / stride);
+      const n = step === 1 ? d.cols : d.rows;
+      return 0.5 * v + 0.25 * ((k === 0 ? v : prev[i - step]) + (k === n ? v : prev[i + step]));
+    });
+  }
+  const basis = (t: number) => {
+    const a = 1 - t;
+    return [
+      (a * a * a) / 6,
+      (4 - 6 * t * t + 3 * t * t * t) / 6,
+      (4 - 6 * a * a + 3 * a * a * a) / 6,
+      (t * t * t) / 6,
+    ];
+  };
+  for (let i = 0; i < out.length; i++) {
+    const x = uvs[2 * i] * d.cols,
+      y = uvs[2 * i + 1] * d.rows;
+    if (x < 0 || y < 0 || x > d.cols || y > d.rows) continue;
+    const c = Math.floor(x),
+      r = Math.floor(y);
+    const fx = basis(x - c),
+      fy = basis(y - r);
+    let f = 0;
+    for (let b = 0; b < 4; b++) {
+      const row = Math.max(0, Math.min(d.rows, r + b - 1)) * stride;
+      for (let a = 0; a < 4; a++) {
+        const col = Math.max(0, Math.min(d.cols, c + a - 1));
+        f += weights[row + col] * fx[a] * fy[b];
+      }
+    }
+    out[i] = Math.min(1, Math.max(0, f));
+  }
+  return out;
 }

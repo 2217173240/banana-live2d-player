@@ -71,6 +71,71 @@ function sample(f: readonly number[], cols: number, x: number, y: number): numbe
   );
 }
 
+// A uniform cubic B-spline over the measured angles. The convex weights keep
+// the back rim within the measured samples while joining each cell smoothly.
+function cubic(a: number, b: number, c: number, d: number, t: number): number {
+  return (
+    (a + 4 * b + c + t * (3 * (c - a) + t * (3 * (a - 2 * b + c) + t * (d - a + 3 * (b - c))))) / 6
+  );
+}
+
+function row(f: readonly number[], cols: number, y: number, i: number, t: number): number {
+  const k = Math.max(0, Math.min(NV - 1, y)) * cols;
+  return cubic(
+    f[k + Math.max(0, i - 1)],
+    f[k + Math.max(0, Math.min(cols - 1, i))],
+    f[k + Math.min(cols - 1, i + 1)],
+    f[k + Math.min(cols - 1, i + 2)],
+    t
+  );
+}
+
+function spline(f: readonly number[], cols: number, x: number, y: number): number {
+  const fx = Math.max(-1, Math.min(cols, x)),
+    fy = Math.max(-1, Math.min(NV, y));
+  const i = Math.floor(fx),
+    j = Math.floor(fy),
+    a = fx - i;
+  return (
+    cubic(
+      row(f, cols, j - 1, i, a),
+      row(f, cols, j, i, a),
+      row(f, cols, j + 1, i, a),
+      row(f, cols, j + 2, i, a),
+      fy - j
+    ) / 100
+  );
+}
+
+// Sample the rig's immutable rim maps once. A cell is 1/30th of an eye span.
+// Only the side maps used by the rear hemisphere populate this cache.
+const RIM_STEPS = 12;
+const rimMaps = new WeakMap<readonly number[], Float32Array>();
+function softSample(f: readonly number[], cols: number, x: number, y: number): number {
+  const w = (cols + 1) * RIM_STEPS,
+    h = (NV + 1) * RIM_STEPS;
+  let data = rimMaps.get(f);
+  if (!data) {
+    data = new Float32Array((w + 1) * (h + 1));
+    for (let i = 0; i <= h; i++)
+      for (let j = 0; j <= w; j++) {
+        data[i * (w + 1) + j] = spline(f, cols, j / RIM_STEPS - 1, i / RIM_STEPS - 1);
+      }
+    rimMaps.set(f, data);
+  }
+  const u = Math.max(0, Math.min(w, (x + 1) * RIM_STEPS));
+  const v = Math.max(0, Math.min(h, (y + 1) * RIM_STEPS));
+  const i = Math.min(w - 1, Math.floor(u)),
+    j = Math.min(h - 1, Math.floor(v));
+  const a = u - i,
+    b = v - j,
+    k = j * (w + 1) + i;
+  return (
+    (data[k] * (1 - a) + data[k + 1] * a) * (1 - b) +
+    (data[k + w + 1] * (1 - a) + data[k + w + 2] * a) * b
+  );
+}
+
 /** du of a point at (u, v) for a full level turn toward +u. */
 function domeTurn(d: HairDome, u: number, v: number): number {
   const e = Math.min(1, Math.max(0, (d.equator - v) / (d.equator - d.top)));
@@ -84,10 +149,35 @@ function domeTurn(d: HairDome, u: number, v: number): number {
 }
 
 /**
+ * du of front hair lying on the round of the skull at a full level turn toward +u, at u from -2.4
+ * to 2.4 in steps of 0.1. Fringe and side locks share this one smooth curve, so the near side
+ * opens and the far side gathers evenly, with no band between them that stretches on its own.
+ */
+const ROUND_TURN: readonly number[] = [
+  0.264, 0.268, 0.273, 0.279, 0.287, 0.298, 0.311, 0.327, 0.346, 0.368, 0.394, 0.424, 0.456, 0.488,
+  0.521, 0.552, 0.583, 0.613, 0.641, 0.667, 0.688, 0.705, 0.716, 0.721, 0.718, 0.705, 0.682, 0.647,
+  0.599, 0.539, 0.471, 0.399, 0.326, 0.258, 0.198, 0.147, 0.106, 0.075, 0.052, 0.035, 0.024, 0.017,
+  0.012, 0.01, 0.008, 0.006, 0.004, 0.002, 0.001,
+];
+
+/** ROUND_TURN at u; below the eyes it passes to what the hanging lock does there (`low`). */
+function roundTurn(u: number, v: number, low: number): number {
+  const f = Math.max(0, Math.min(ROUND_TURN.length - 1.0001, (u + 2.4) * 10));
+  const i = Math.floor(f);
+  const r = ROUND_TURN[i] + (ROUND_TURN[i + 1] - ROUND_TURN[i]) * (f - i);
+  const t = Math.max(0, Math.min(1, (v - 0.3) / 0.9));
+  return r + (low - r) * t * t * (3 - 2 * t);
+}
+
+/**
  * Offset of a hair point at (u, v) for a turn (yaw, -1..1, positive toward +u) and pitch
  * (-1..1, positive looking up), in spans. The keyforms blend linearly between the level
  * front, the full turn, the full pitch and both, like a warp deformer keyed on the two angles.
  * onLimb turns the point with the edge of a dome on its side, as something standing on it.
+ * round turns front hair by ROUND_TURN instead of the kind's own level turn.
+ * upKeep > 0: looking up while turned, the head's hair keeps this share of its own level turn. The
+ * measured corner takes the crown back away from the turn, which under a hat reads as hair that
+ * stays behind while the face turns out from under it.
  */
 export function hairKeyformOffset(
   k: HairKeyforms,
@@ -96,8 +186,12 @@ export function hairKeyformOffset(
   yaw: number,
   pitch: number,
   out: { du: number; dv: number },
-  onLimb = false
+  onLimb = false,
+  round = false,
+  upKeep = 0,
+  smoothRim = false
 ): void {
+  const read = smoothRim ? softSample : sample;
   const t = Math.min(1, Math.abs(yaw)),
     sg = yaw < 0 ? -1 : 1;
   const p = Math.min(1, Math.abs(pitch)),
@@ -111,14 +205,28 @@ export function hairKeyformOffset(
   const x = (uEff * sg - U0) / STEP,
     y = (v - V0) / STEP,
     xs = Math.abs(uEff) / STEP;
-  const measured = sample(k.turn, NU, x, y);
-  const level = k.dome
+  const measured = read(k.turn, NU, x, y);
+  const own = k.dome
     ? domeTurn(k.dome, onLimb ? Math.sign(uEff * sg) * 1e3 : uEff * sg, v)
     : measured;
-  const pitched = sample(up ? k.up : k.down, HALF, xs, y);
+  const level = round ? roundTurn(uEff * sg, v, own) : own;
+  const pitched = read(up ? k.up : k.down, HALF, xs, y);
   // A dome keeps what pitch adds to the measured turn.
-  const bothU = sample(up ? k.turnUpU : k.turnDownU, NU, x, y) - measured + level;
-  const bothV = sample(up ? k.turnUpV : k.turnDownV, NU, x, y);
+  const corner = read(up ? k.turnUpU : k.turnDownU, NU, x, y);
+  let bothU = corner - measured + level;
+  if (up && upKeep > 0) {
+    if (round) {
+      // The face's far edge travels less looking up, so the far lock draws in to stay beside it.
+      const f = Math.max(0, Math.min(1, (uEff * sg - 0.2) / 0.9));
+      const keep = upKeep * (1 - 0.4 * f * f * (3 - 2 * f));
+      bothU = roundTurn(uEff * sg, v, corner / keep) * keep;
+    } else {
+      // The head goes with the crown; hanging lengths below the jaw keep the measured corner.
+      const h = Math.max(0, Math.min(1, (v + 0.6) / 1.4));
+      bothU = upKeep * level + (bothU - upKeep * level) * h * h * (3 - 2 * h);
+    }
+  }
+  const bothV = read(up ? k.turnUpV : k.turnDownV, NU, x, y);
   out.du = sg * t * ((1 - p) * level + p * bothU) * att;
   out.dv = ((1 - t) * p * pitched + t * p * bothV) * att;
 }

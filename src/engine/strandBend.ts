@@ -76,6 +76,8 @@ export class Strand {
   private readonly rest: Float64Array;
   private readonly live: Float64Array;
   private readonly angle = new Float64Array(STEPS + 1);
+  private readonly correction = new Float64Array((STEPS + 1) * 2);
+  private joint: Float32Array | null = null;
   /** Where along the parent the root sits, in steps. */
   private readonly seat: number;
   readonly spec: StrandSpec;
@@ -148,6 +150,109 @@ export class Strand {
       l[2 * i + 1] = l[2 * i - 1] + dx * s + dy * c;
       this.angle[i] = carried - amp * strandBendAt(i / STEPS, b1, b2);
     }
+  }
+
+  /** Transport the overlapping part of a fork with the parent's bend. */
+  mapBound(x: number, y: number, at: number, index: number, out: Out): void {
+    this.map(x, y, at, out);
+    const joint = this.joint;
+    if (!joint || !joint[index] || !this.parent) return;
+    const a = out[0],
+      b = out[1],
+      w = joint[index];
+    this.parent.map(x, y, joint[index + 1], out);
+    out[0] = a + (out[0] - a) * w;
+    out[1] = b + (out[1] - b) * w;
+  }
+
+  /** Soften the path coordinate across a curl, where the nearest point
+   * can switch abruptly between the two sides of a lock. Precompute the
+   * overlap with its parent once, in the same undeformed space. */
+  bindGrid(verts: Float32Array, at: Float32Array, cols: number, rows: number, span: number): void {
+    const w = cols + 1;
+    if (w * (rows + 1) === at.length) {
+      const b = new Float32Array(at.length);
+      for (let step = 0; step < 8; step++) {
+        for (let i = 0; i < at.length; i++) {
+          const j = i % w;
+          const l = at[j === 0 ? i : i - 1],
+            r = at[j === cols ? i : i + 1];
+          const u = at[i < w ? i : i - w],
+            d = at[i >= w * rows ? i : i + w];
+          b[i] = 0.25 * at[i] + 0.1875 * (l + r + u + d);
+        }
+        at.set(b);
+      }
+    }
+    if (!this.parent) return;
+    const joint = (this.joint = new Float32Array(verts.length));
+    for (let k = 0; k < verts.length; k += 2) {
+      const x = verts[k],
+        y = verts[k + 1];
+      const dist = Math.hypot(x - this.rest[0], y - this.rest[1]);
+      const t = Math.min(1, Math.max(0, (dist / span - 0.53) / 0.84));
+      if (t >= 1) continue;
+      joint[k] = 1 - t * t * (3 - 2 * t);
+      joint[k + 1] = this.parent.locate(x, y);
+    }
+  }
+
+  /** The head and the shoulders turn differently. The transition can stretch
+   * a lock that falls across both. Take up part of that strain along its
+   * projected tangent, keeping the root glued to the parent. */
+  constrain(
+    project: (x: number, y: number, rx: number, ry: number, out: Out) => void,
+    span: number,
+    out: Out
+  ): void {
+    const a = this.rest,
+      b = this.live,
+      c = this.correction;
+    if (this.parent) this.parent.takeUp(this.seat, out);
+    else out[0] = out[1] = 0;
+    c[0] = out[0];
+    c[1] = out[1];
+    let dx = 0,
+      dy = 0,
+      dist = 0;
+    project(b[0], b[1], a[0], a[1], out);
+    let x = out[0],
+      y = out[1];
+    for (let i = 2; i < c.length; i += 2) {
+      project(b[i], b[i + 1], a[i], a[i + 1], out);
+      const u = out[0] - x,
+        v = out[1] - y;
+      const len = Math.hypot(a[i] - a[i - 2], a[i + 1] - a[i - 1]);
+      const t = Math.min(1, (dist + len * 0.5) / (0.43 * span));
+      const pull = t * t * (3 - 2 * t) * 0.85 * (len / Math.max(1e-6, Math.hypot(u, v)) - 1);
+      dist += len;
+      dx += u * pull;
+      dy += v * pull;
+      // Bound the accumulated shift. The outside lengths keep more of their
+      // horizontal parallax, especially at full pitch.
+      const w = 1 / Math.sqrt(1 + (dx * dx + dy * dy) / (0.5 * span * span));
+      c[i] = c[0] + dx * w * (1 - 0.42 * this.spec.outer);
+      c[i + 1] = c[1] + dy * w;
+      x = out[0];
+      y = out[1];
+    }
+  }
+
+  takeUp(at: number, out: Out, index = -1): void {
+    const j = Math.min(STEPS - 1, Math.floor(at)),
+      k = 2 * j;
+    const c = this.correction,
+      f = at - j;
+    out[0] = c[k] + f * (c[k + 2] - c[k]);
+    out[1] = c[k + 1] + f * (c[k + 3] - c[k + 1]);
+    const joint = this.joint;
+    if (index < 0 || !joint || !joint[index] || !this.parent) return;
+    const a = out[0],
+      b = out[1],
+      w = joint[index];
+    this.parent.takeUp(joint[index + 1], out);
+    out[0] = a + (out[0] - a) * w;
+    out[1] = b + (out[1] - b) * w;
   }
 
   /** Carries a rest point lying beside the path at `at` steps; returns the bend there. */

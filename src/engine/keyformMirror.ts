@@ -14,6 +14,7 @@
  * - fillSelfMirror: one symmetric deformer where only one side was written (turn right ->
  *   turn left). Forms written on both sides are kept (per-form override).
  */
+import { extraMirrorChannels } from '../characters/options.ts';
 import { keyformCount, keyformIndex, type KeyformPose, type RigKeyforms } from './keyforms.ts';
 
 /** Parameters whose value changes sign under a left/right mirror. */
@@ -35,6 +36,7 @@ export const MIRROR_NEGATE: ReadonlySet<string> = new Set([
   'ParamAhoge',
   'ParamSkirtSway',
   'ParamRibbonSway',
+  ...extraMirrorChannels,
   'ParamTailSway',
   'ParamBustX',
   'ParamEyeJellyX',

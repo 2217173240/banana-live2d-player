@@ -1,14 +1,17 @@
 import { meshHash, type PartMesh } from '../engine/partMesh.ts';
 import type { GlueStrength, RigGlue } from '../engine/glue.ts';
 import { DEFAULT_ARM_SWING, type ArmSwingConfig } from '../engine/armFrame.ts';
-import type { ExpressionPreset, Live2DPartMeta, VowelPreset } from '../types/live2d';
+import type { ExpressionPreset, Live2DPartMeta, VowelPreset } from '../types/live2d.ts';
 import type {
   CharacterId,
   FaceTurnShape,
+  FaceTurnPlace,
+  FeaturePlace,
+  JawPlace,
   ParsedRigManifest,
   RigBustConfig,
   RigCapabilities,
-} from './types';
+} from './types.ts';
 import {
   ROLE_NAMES,
   authoredOpacity,
@@ -34,7 +37,7 @@ import {
   type KeyformPose,
   type RigKeyforms,
 } from '../engine/keyforms.ts';
-import { PARAM_DEFINITIONS } from '../types/live2d.ts';
+import { PARAM_DEFINITIONS, PART_GROUPS } from '../types/live2d.ts';
 import { fillSelfMirror, mirrorKeyforms } from '../engine/keyformMirror.ts';
 import { CONTROL_MAX_DEGREE, expandKeyforms } from '../engine/controlGrid.ts';
 import {
@@ -171,13 +174,7 @@ function parsePartMesh(
   return { vertices: vertices as number[], triangles: triangles as number[], hash: want };
 }
 
-const VALID_GROUPS = new Set<Live2DPartMeta['group']>([
-  'hair',
-  'head',
-  'face',
-  'accessory',
-  'body',
-]);
+const VALID_GROUPS = new Set<Live2DPartMeta['group']>(PART_GROUPS);
 
 function fnv1aHash(str: string): string {
   let h = 0x811c9dc5;
@@ -207,6 +204,7 @@ const FACE_TURN_SHAPE_LIMITS: Readonly<Record<keyof FaceTurnShape, readonly [num
   mouthDown: [0, 0.3],
   neckFlareUp: [0, 2],
   neckHang: [0, 1],
+  eyeInside: [0, 1],
   eyeArch: [0, 0.2],
   eyeLidDown: [0, 0.4],
 };
@@ -220,6 +218,77 @@ function parseFaceTurnShape(raw: unknown): FaceTurnShape | undefined {
     if (typeof v === 'number' && Number.isFinite(v)) out[key] = Math.max(lo, Math.min(hi, v));
   }
   return Object.keys(out).length ? (out as FaceTurnShape) : undefined;
+}
+
+/** Reads faceTurn.place: known features only, each list complete and within 40 px. */
+function parseFaceTurnPlace(raw: unknown): FaceTurnPlace | undefined {
+  if (!isRecord(raw)) return undefined;
+  const list = (v: unknown, n: number): number[] | undefined =>
+    Array.isArray(v) && v.length === n && v.every((k) => Number.isFinite(k))
+      ? v.map((k: number) => Math.max(-40, Math.min(40, k)))
+      : undefined;
+  const out: Record<string, FeaturePlace | JawPlace> = {};
+  for (const key of ['eyes', 'nose', 'mouth']) {
+    const f = raw[key];
+    if (!isRecord(f)) continue;
+    const turn = list(f.turn, 3),
+      drop = list(f.drop, 2),
+      far = key === 'eyes' ? list(f.far, 3) : undefined;
+    const at = key === 'nose' && Array.isArray(f.skin) ? f.skin : [];
+    const skin =
+      at.length === 3 && at.every((k) => Number.isFinite(k)) && at[2] > 0 ? at : undefined;
+    const lineAbove =
+      key === 'nose' && typeof f.lineAbove === 'number' && Number.isFinite(f.lineAbove)
+        ? f.lineAbove
+        : undefined;
+    const turnEnd =
+      typeof f.turnEnd === 'number' && Number.isFinite(f.turnEnd)
+        ? Math.max(0, Math.min(1.5, f.turnEnd))
+        : undefined;
+    if (turn || drop || far)
+      out[key] = {
+        ...(turn && { turn }),
+        ...(turnEnd !== undefined && { turnEnd }),
+        ...(drop && { drop }),
+        ...(far && { far }),
+        ...(skin && { skin }),
+        ...(lineAbove !== undefined && { lineAbove }),
+      } as FeaturePlace;
+  }
+  const j = raw.jaw;
+  if (isRecord(j)) {
+    const turn = list(j.turn, 3),
+      above = list(j.above, 3);
+    const { corner, below, across, lift } = j;
+    if (
+      turn &&
+      above?.every((k) => k > 0) &&
+      typeof corner === 'number' &&
+      typeof below === 'number' &&
+      typeof across === 'number' &&
+      typeof lift === 'number' &&
+      [corner, below, across, lift].every(Number.isFinite) &&
+      below > 0 &&
+      across > 0
+    ) {
+      const reach = isRecord(j.hair) ? list(j.hair.out, 3) : undefined;
+      const low = isRecord(j.hair) ? j.hair.below : undefined;
+      const hair =
+        reach?.every((k) => k > 0) && typeof low === 'number' && low > 0
+          ? { out: reach, below: low }
+          : undefined;
+      out.jaw = {
+        turn,
+        above,
+        corner,
+        below,
+        across,
+        lift,
+        ...(hair && { hair }),
+      } as unknown as JawPlace;
+    }
+  }
+  return Object.keys(out).length ? out : undefined;
 }
 
 function isBustTorsoPartId(id: string): boolean {
@@ -1901,7 +1970,7 @@ function headTurnFingerprint(cfg: HeadTurnConfig | null): string {
 
 /** One part's share of the rig's hash: whatever about it changes what is drawn. */
 function partFingerprint(p: Live2DPartMeta): string {
-  return `${p.id}:${p.group}:${p.zIndex}:${p.bounds.x},${p.bounds.y},${p.bounds.w},${p.bounds.h}:${p.pivot[0].toFixed(1)},${p.pivot[1].toFixed(1)}:${p.meshCols}x${p.meshRows}:${p.src}:${p.clipBy ?? ''}${p.clipInvert ? ':inv' : ''}${p.maskOnly ? ':maskonly' : ''}${p.ledGlow !== undefined ? `:led(${p.ledGlow ? 1 : 0})` : ''}${p.blend ? `:${p.blend}` : ''}${p.roleAs ? `:as(${p.roleAs})` : ''}${p.grip ? `:${p.grip.part}@${p.grip.at.join(',')}` : ''}${p.angleOpacity ? `:ao(${JSON.stringify(p.angleOpacity)})` : ''}${p.role ? `:r(${p.role})` : ''}${p.side ? `:s(${p.side})` : ''}${p.mesh ? `:m(${p.mesh.hash})` : ''}${p.drape ? `:d(${p.drape.cols}x${p.drape.rows}:${p.drape.amp ?? ''}:${p.drape.weights.reduce((h, w, k) => (h * 31 + Math.round(w * 255) + k) % 1000000007, 7)})` : ''}${p.followBody ? `:fb(${p.followBody})` : ''}${p.headAnchor ? `:ha(${p.headAnchor.kind}@${p.headAnchor.at.join(',')})` : ''}${p.strandGroup ? ':sg' : ''}${p.globeLayer ? `:gl(${p.globeLayer})` : ''}${p.strand ? `:st(${JSON.stringify(p.strand)})` : ''}`;
+  return `${p.id}:${p.group}:${p.zIndex}:${p.bounds.x},${p.bounds.y},${p.bounds.w},${p.bounds.h}:${p.pivot[0].toFixed(1)},${p.pivot[1].toFixed(1)}:${p.meshCols}x${p.meshRows}:${p.src}:${p.clipBy ?? ''}${p.clipInvert ? ':inv' : ''}${p.maskOnly ? ':maskonly' : ''}${p.ledGlow === undefined ? '' : ':led(' + Number(p.ledGlow) + ')'}${p.blend ? `:${p.blend}` : ''}${p.roleAs ? `:as(${p.roleAs})` : ''}${p.grip ? `:${p.grip.part}@${p.grip.at.join(',')}` : ''}${p.angleOpacity ? `:ao(${JSON.stringify(p.angleOpacity)})` : ''}${p.role ? `:r(${p.role})` : ''}${p.side ? `:s(${p.side})` : ''}${p.mesh ? `:m(${p.mesh.hash})` : ''}${p.drape ? `:d(${p.drape.cols}x${p.drape.rows}:${p.drape.amp ?? ''}:${p.drape.weights.reduce((h, w, k) => (h * 31 + Math.round(w * 255) + k) % 1000000007, 7)})` : ''}${p.followBody ? `:fb(${p.followBody})` : ''}${p.headAnchor ? `:ha(${p.headAnchor.kind}@${p.headAnchor.at.join(',')})` : ''}${p.strandGroup !== undefined ? `:sg(${p.strandGroup})` : ''}${p.globeLayer ? `:gl(${p.globeLayer})` : ''}${p.strand ? `:st(${JSON.stringify(p.strand)})` : ''}`;
 }
 
 /** What the loaded rig offers, for the viewer to show the matching switches: read from its part names and sections. */
@@ -1911,29 +1980,18 @@ export function deriveRigCapabilities(
   headTurn: HeadTurnConfig | null = null,
   expressions: readonly ExpressionPreset[] | null = null
 ): RigCapabilities {
-  const anyPart = (test: (id: string) => boolean): boolean => parts.some((p) => test(p.id));
-  const catEarParts = parts.filter((p) => resolveRole(p).role === 'cat_ear');
-  const catEars = catEarParts.length > 0;
-  const hasExplicitLedPart = parts.some((p) => p.ledGlow === true);
-  const allCatEarsDisabled = catEars && catEarParts.every((p) => p.ledGlow === false);
-  const expressionsUseCatEarGlow = Boolean(
-    expressions?.some(
-      (expr) =>
-        typeof expr.params.ParamCatEarGlow === 'number' &&
-        Number.isFinite(expr.params.ParamCatEarGlow)
-    )
-  );
-  const ledGlow =
-    hasExplicitLedPart || (catEars && !allCatEarsDisabled && expressionsUseCatEarGlow);
+  const ears = parts.filter((part) => resolveRole(part).role === 'cat_ear');
+  const glowPreset = expressions?.some((expr) => Number.isFinite(expr.params.ParamCatEarGlow));
   return {
-    ledGlow,
-    whaleTail: parts.some((p) => resolveRole(p).role === 'whale_tail'),
-    headFins: parts.some((p) => resolveRole(p).role === 'head_fin'),
-    catEars,
-    starryEyes: anyPart((id) => id.endsWith('_starry')),
+    ledGlow:
+      parts.some((part) => part.ledGlow === true) ||
+      (Boolean(glowPreset) && ears.some((part) => part.ledGlow !== false)),
+    whaleTail: parts.some((part) => resolveRole(part).role === 'whale_tail'),
+    headFins: parts.some((part) => resolveRole(part).role === 'head_fin'),
+    catEars: ears.length > 0,
+    starryEyes: parts.some((part) => part.id.endsWith('_starry')),
     bust: bust !== null && bust.amount > 0,
-    // Deformers, or a part that fades with the head's angle: either makes the head-turn switch worth showing.
-    head9Axis: headTurn !== null || parts.some((p) => p.angleOpacity !== undefined),
+    head9Axis: headTurn !== null || parts.some((part) => part.angleOpacity !== undefined),
   };
 }
 
@@ -2094,7 +2152,7 @@ export function parseRigManifest(
   }
 
   // Rig data format: 4 = keyform deformers, roles, physics / expressions / visemes as data,
-  // mirroring. Absent = an older rig, read as before. Anything else is from a newer format.
+  // mirroring. Absent = an older rig, read as before. Anything else is from a newer studio.
   if (raw.format !== undefined && raw.format !== RIG_FORMAT) {
     throw new Error(
       `rig.json "format" is ${JSON.stringify(raw.format)}; this player reads format ${RIG_FORMAT} (or rigs without "format")`
@@ -2128,6 +2186,11 @@ export function parseRigManifest(
               ? undefined
               : asPair(raw.faceTurn.neckJoin, 'faceTurn.neckJoin'),
           shape: parseFaceTurnShape(raw.faceTurn.shape),
+          place: parseFaceTurnPlace(raw.faceTurn.place),
+          ...(typeof raw.faceTurn.fairOutline === 'number' &&
+            raw.faceTurn.fairOutline > 0 && {
+              fairOutline: Math.min(1, raw.faceTurn.fairOutline),
+            }),
         }
       : undefined;
 
@@ -2222,24 +2285,16 @@ export function parseRigManifest(
     if (typeof entry.clipBy === 'string' && entry.clipBy.length > 0) {
       meta.clipBy = entry.clipBy;
     }
-    if (entry.clipInvert !== undefined) {
-      if (typeof entry.clipInvert !== 'boolean')
-        throw new Error(`Invalid clipInvert on part "${id}": expected true or false`);
-      if (entry.clipInvert && !meta.clipBy)
+    for (const key of ['clipInvert', 'maskOnly', 'ledGlow'] as const) {
+      const value = entry[key];
+      if (value === undefined) continue;
+      if (typeof value !== 'boolean')
+        throw new Error('Invalid ' + key + ' on part "' + id + '": expected true or false');
+      if (key === 'clipInvert' && value && !meta.clipBy)
         throw new Error(
-          `Invalid clipInvert on part "${id}": it needs clipBy (the part that masks it)`
+          'Invalid clipInvert on part "' + id + '": it needs clipBy (the part that masks it)'
         );
-      if (entry.clipInvert) meta.clipInvert = true;
-    }
-    if (entry.maskOnly !== undefined) {
-      if (typeof entry.maskOnly !== 'boolean')
-        throw new Error(`Invalid maskOnly on part "${id}": expected true or false`);
-      if (entry.maskOnly) meta.maskOnly = true;
-    }
-    if (entry.ledGlow !== undefined) {
-      if (typeof entry.ledGlow !== 'boolean')
-        throw new Error(`Invalid ledGlow on part "${id}": expected true or false`);
-      meta.ledGlow = entry.ledGlow;
+      if (value || key === 'ledGlow') meta[key] = value;
     }
     if (entry.blend !== undefined) {
       if (entry.blend !== 'multiply')
@@ -2318,9 +2373,12 @@ export function parseRigManifest(
       if (f > 0) meta.followBody = f;
     }
     if (entry.strandGroup !== undefined) {
-      if (typeof entry.strandGroup !== 'boolean')
-        throw new Error(`Invalid "parts[${idx}].strandGroup" (${id}): expected true or false`);
-      if (entry.strandGroup) meta.strandGroup = true;
+      const group = entry.strandGroup;
+      if (typeof group !== 'boolean' && !(typeof group === 'number' && Number.isFinite(group)))
+        throw new Error(
+          `Invalid "parts[${idx}].strandGroup" (${id}): expected true, false or a canvas x`
+        );
+      if (group !== false) meta.strandGroup = group;
     }
     if (entry.strand !== undefined) {
       const st = entry.strand;
@@ -2340,8 +2398,10 @@ export function parseRigManifest(
     }
     if (entry.globeLayer !== undefined) {
       const g = entry.globeLayer;
-      if (g !== 'base' && g !== 'fill' && g !== 'line')
-        throw new Error(`Invalid "parts[${idx}].globeLayer" (${id}): expected base, fill or line`);
+      if (g !== 'base' && g !== 'fill' && g !== 'line' && g !== 'behind')
+        throw new Error(
+          `Invalid "parts[${idx}].globeLayer" (${id}): expected base, fill, line or behind`
+        );
       meta.globeLayer = g;
     }
     if (entry.headAnchor !== undefined) {

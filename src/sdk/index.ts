@@ -19,7 +19,11 @@ export {
   type LoadRigOptions,
 } from '../engine/webglRenderer.ts';
 export { Live2DPhysicsEngine } from '../engine/physics.ts';
+export { DEFAULT_PHYSICS_CHAINS, type PhysicsChainSpec } from '../engine/physicsChains.ts';
 export { parseRigManifest, deriveRigCapabilities } from '../characters/parseRig.ts';
+export { refineRender, extraLabels, extraMirrorChannels } from '../characters/options.ts';
+export { ModelMotionPlayer, parseModelMotions, type ModelMotion } from '../engine/modelMotions.ts';
+export { rigLayout } from '../engine/rigLayout.ts';
 export {
   Role,
   ROLE_NAMES,
@@ -50,6 +54,7 @@ export {
 export {
   EXPRESSION_PRESETS,
   PARAM_DEFINITIONS,
+  PART_GROUPS,
   VOWEL_PRESETS,
   createDefaultParams,
   haveParamsChanged,
@@ -74,10 +79,21 @@ export {
 } from '../types/live2d.ts';
 export type {
   BackHairShadow,
+  BodiceRig,
+  CordBridge,
   EyeGazeConfig,
+  FaceTurnPlace,
   FaceTurnShape,
+  FeaturePlace,
+  HairFinish,
   HairPhysicsTuning,
+  HatShape,
   HeadTurnConfig,
+  JawPlace,
+  PitchTriple,
   RigBustConfig,
   SceneLight,
+  SkirtDrape,
 } from '../characters/types.ts';
+export type { LipSeamConfig } from '../characters/lipSeam.ts';
+export type { StrandSpec } from '../engine/strandBend.ts';

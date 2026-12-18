@@ -56,6 +56,15 @@ export interface LoadRigUrlOptions {
   signal?: AbortSignal;
   characterId?: string;
 }
+export interface ModelMotion {
+  id: string;
+  name: string;
+  kind: 'idle' | 'click';
+  durationSec: number;
+  keyframes: readonly {
+    params: Readonly<Record<string, number>>;
+  }[];
+}
 export interface PlayerRendererLike {
   loadRig(_: ParsedRigManifest, _?: CharacterRenderConfig, _?: AbortSignal, _?: LoadRigOptions): Promise<void>;
   updatePartState(_: Record<string, {
@@ -208,6 +217,9 @@ export declare class Live2DPhysicsEngine {
   private stepBust;
 }
 export declare class Live2DWebGLRenderer {
+  private readonly defaultAssets;
+  private readonly loaderIds;
+  private nextLoaderId;
   private canvas;
   private gl;
   private program;
@@ -221,6 +233,7 @@ export declare class Live2DWebGLRenderer {
   private readonly fringeFrame;
   private readonly tongue;
   private readonly fine;
+  private readonly lips;
   private lashThroughParts;
   private browParts;
   private head9AxisDeformers;
@@ -313,6 +326,9 @@ export declare class Live2DWebGLRenderer {
   private fSmileClosedL;
   private fSmileClosedR;
   private fLashBend;
+  private layout;
+  private readonly lidL;
+  private readonly lidR;
   private fMouthLine;
   private fPoutBlend;
   private fOpenAlpha;
@@ -356,7 +372,24 @@ export declare class Live2DWebGLRenderer {
   private noseRest;
   private facePass;
   private uMode;
+  private castTransform;
+  private uCastStep;
+  private uCastRamp;
+  private uCast;
   private uShadowCol;
+  private readonly hairMaterial;
+  private readonly bodice;
+  private readonly skirtSurface;
+  private cullEmpty;
+  private readonly sampling;
+  private readonly cordMaterial;
+  private readonly headwear;
+  private readonly napePivot;
+  private napeActive;
+  private uLidShade;
+  private lidShade;
+  private uLashFold;
+  private lashFoldActive;
   private uVClip;
   private cachedVClipX;
   private cachedVClipY;
@@ -397,8 +430,6 @@ export declare class Live2DWebGLRenderer {
   private dropCharacter;
   private readonly handleContextLost;
   private readonly handleContextRestored;
-  private readonly defaultResolveAssetUrl?;
-  private readonly defaultLoadImage?;
   constructor(_: HTMLCanvasElement, _?: Live2DWebGLRendererOptions);
   private initProgramAndUniforms;
   private bindUniformLocations;
@@ -416,7 +447,9 @@ export declare class Live2DWebGLRenderer {
   } | null;
   getPartTriangles(_: string): Uint16Array | null;
   getPartLiveOpacity(_: string): number | null;
+  private bindStrand;
   updatePartGeometry(_: string, _: PartRect, _: readonly [number, number]): boolean;
+  private refreshClothAnchors;
   updatePartState(_: Record<string, {
     visible: boolean;
     opacity: number;
@@ -437,18 +470,35 @@ export declare class Live2DWebGLRenderer {
   private keepMouthLineInPlace;
   private lidYAt;
   private lidOutside;
+  private lidAcross;
+  private lidAway;
+  private lidInnerSide;
+  private shutLineY;
   private lidEdges;
   private faceRestToLiveInPlace;
+  private eyeEndsFor;
   private faceProfileFor;
+  private fairRowsCache;
+  private fairRowsFor;
   private setNoseUniforms;
+  private readonly locks;
+  private prepareLocks;
   private relaxHairInPlace;
   private frontHairInPlace;
   private frontFieldInPlace;
+  private readonly tuck;
+  private prepareTuck;
+  private tuckHairInPlace;
+  private placeOnCrown;
   private crownSeatInPlace;
+  private drawSoftCast;
   private drawCastShadow;
   private clearEyesInPlace;
   private readonly eyeGuard;
   private readyEyeGuard;
+  private blendHairRim;
+  private drapeRear;
+  private readonly projectLength;
   private innerBackSway;
   private globeWeights;
   private applyHairTransformInPlace;
@@ -456,17 +506,18 @@ export declare class Live2DWebGLRenderer {
   private prepareFrameKinematics;
   private readonly gripTarget;
   private readonly gripSelf;
-  private readonly glueEntries;
   private applyGlue;
   getGluePairs(_: string): readonly number[] | null;
   private applyGripBindings;
   private deformPart;
-  private drawClipMask;
+  private beginMask;
+  private bindMask;
   private endClip;
   private setStencilTest;
   private setColorMask;
   private setBlend;
   private drawPartMesh;
+  getManifest(): ParsedRigManifest | null;
   render(_: ParamValues, _: RenderOptions, _?: {
     width: number;
     height: number;
@@ -476,9 +527,23 @@ export declare class Live2DWebGLRenderer {
     x: number;
     y: number;
   } | null;
-  getManifest(): ParsedRigManifest | null;
   captureSnapshot(): string;
   dispose(): void;
+}
+export declare class ModelMotionPlayer {
+  private idle;
+  private idles;
+  private idleWeight;
+  private clicks;
+  private readonly onChange;
+  constructor(_?: (_: string | null) => void);
+  setIdle(_: readonly ModelMotion[]): void;
+  play(_: ModelMotion): void;
+  stop(): void;
+  sample(_: ParamValues, _: number, _: boolean): boolean;
+  private sampleIdle;
+  private repeats;
+  private sampleClicks;
 }
 export declare class MouthDetail {
   press: number;
@@ -531,10 +596,33 @@ export declare function createDefaultPhysicsConfig(_?: Partial<PhysicsConfig>): 
 export declare function createDefaultRenderOptions(_?: Partial<RenderOptions>): RenderOptions;
 export declare function createPlayer(_: HTMLCanvasElement, _?: CuteRigPlayerOptions): Promise<CuteRigPlayer>;
 export declare function deriveRigCapabilities(_: readonly Live2DPartMeta[], _?: RigBustConfig | null, _?: HeadTurnConfig | null, _?: readonly ExpressionPreset[] | null): RigCapabilities;
+export declare function extraLabels(_: keyof typeof labels): {
+  ParamHeadRibbon1: string;
+  ParamHeadRibbon2: string;
+  ParamHeadPendant: string;
+} | {
+  ParamHeadRibbon1: string;
+  ParamHeadRibbon2: string;
+  ParamHeadPendant: string;
+} | {
+  ParamHeadRibbon1: string;
+  ParamHeadRibbon2: string;
+  ParamHeadPendant: string;
+} | {
+  ParamHeadRibbon1: string;
+  ParamHeadRibbon2: string;
+  ParamHeadPendant: string;
+} | {
+  ParamHeadRibbon1: string;
+  ParamHeadRibbon2: string;
+  ParamHeadPendant: string;
+};
 export declare function isRigRole(_: unknown): value is RigRole;
 export declare function loadRigFromUrl(_: string, _?: LoadRigUrlOptions): Promise<ParsedRigManifest>;
 export declare function movesWithHead(_: RigRole): boolean;
+export declare function parseModelMotions(_: unknown): ModelMotion[];
 export declare function parseRigManifest(_: unknown, _: CharacterId, _?: ParseRigOptions): ParsedRigManifest;
+export declare function refineRender(_: CharacterRenderConfig, _: Record<string, unknown>, _: string): CharacterRenderConfig;
 export declare function resolveArmAnchor<T extends AnchorPartLike>(_: readonly T[], _: ReadonlyMap<string, T>, _: 'L' | 'R'): T | undefined;
 export declare function resolveCanvasPixelCoords(_: number, _: number, _: CanvasRectLike, _: number, _: number): {
   glX: number;
@@ -548,6 +636,12 @@ export declare function resolveRole(_: RoleDeclaration & {
 }): ResolvedRole & {
   readonly named: boolean;
 };
+export declare function rigLayout(_: readonly Layer[], _: CharacterRenderConfig): {
+  projectLids: boolean;
+  cavityCutoff: number;
+  authoredMouth: boolean;
+  worldSkirt: boolean;
+};
 export declare function roleFromName(_: string, _?: string): {
   role: RigRole;
   side: -1 | 0 | 1;
@@ -556,6 +650,7 @@ export declare function selectTailSpine(_: TailSpineSet, _: number): TailSpineMe
 // #endregion
 
 // #region Variables
+export declare const extraMirrorChannels: readonly ["ParamHeadRibbon1", "ParamHeadRibbon2", "ParamHeadPendant"];
 export declare const followsGaze: (role: RigRole) => boolean;
 export declare const isEyeRole: (role: RigRole) => boolean;
 export declare const isMouthRole: (role: RigRole) => boolean;
@@ -572,6 +667,10 @@ interface Box {
   readonly w: number;
   readonly h: number;
 }
+type Layer = {
+  role: RigRole;
+  meta: Pick<Live2DPartMeta, 'maskOnly' | 'clipInvert' | 'ledGlow'>;
+};
 interface ParseRigOptions {
   assetBaseUrl?: string;
   maxParts?: number;
@@ -593,33 +692,47 @@ interface RoleDeclaration {
 
 // #region Other
 export { BackHairShadow }
+export { BodiceRig }
 export { CharacterId }
 export { CharacterRenderConfig }
+export { CordBridge }
 export { createDefaultParams }
+export { DEFAULT_PHYSICS_CHAINS }
 export { EXPRESSION_PRESETS }
 export { ExpressionPreset }
 export { EyeGazeConfig }
+export { FaceTurnPlace }
 export { FaceTurnShape }
+export { FeaturePlace }
+export { HairFinish }
 export { HairPhysicsTuning }
+export { HatShape }
 export { haveParamsChanged }
 export { HeadTurnConfig }
+export { JawPlace }
+export { LipSeamConfig }
 export { Live2DPartMeta }
 export { PARAM_DEFINITIONS }
 export { ParamDefinition }
 export { ParamGroupId }
 export { ParamId }
 export { ParamValues }
+export { PART_GROUPS }
 export { PartAngleFade }
 export { PartDrape }
 export { PartGrip }
 export { PartRect }
+export { PhysicsChainSpec }
 export { PhysicsConfig }
 export { PhysicsExternalForce }
+export { PitchTriple }
 export { RenderOptions }
 export { RigBustConfig }
 export { RigCapabilities }
 export { ParsedRigManifest as RigManifest }
 export { SceneLight }
+export { SkirtDrape }
+export { StrandSpec }
 export { VOWEL_PRESETS }
 export { VowelPreset }
 // #endregion

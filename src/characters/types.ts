@@ -1,9 +1,9 @@
 import type { ArmSwingConfig } from '../engine/armFrame.ts';
 import type { RigGlue } from '../engine/glue.ts';
-import type { ExpressionPreset, Live2DPartMeta, VowelPreset } from '../types/live2d';
-import type { HeadTurnConfig } from '../engine/head9Axis';
-import type { PhysicsChainSpec } from '../engine/physicsChains';
-import type { RigBlend } from '../engine/blends';
+import type { ExpressionPreset, Live2DPartMeta, VowelPreset } from '../types/live2d.ts';
+import type { HeadTurnConfig } from '../engine/head9Axis.ts';
+import type { PhysicsChainSpec } from '../engine/physicsChains.ts';
+import type { RigBlend } from '../engine/blends.ts';
 
 declare const CHARACTER_ID_BRAND: unique symbol;
 
@@ -23,8 +23,108 @@ export interface EyeGazeConfig {
   highlightSubY: number;
 }
 
+/** Feathered transitions in the undeformed canvas, so the boundaries follow the art. */
+export interface HairFinish {
+  /** Intervals may run in either direction. At the end the paint lies behind the other strands. */
+  fadeX?: readonly [number, number];
+  fadeY?: readonly [number, number];
+  /** Follow the painted contour from y0 to y1 with a signed horizontal stroke width in px. */
+  ink?: readonly [number, number, number];
+}
+
+type Point2 = readonly [number, number];
+
+/** Rest geometry of a tilted cylindrical hat, specified in canvas pixels. */
+export interface HatShape {
+  part: string;
+  /** Centres of the two ellipses and radius of the brim. */
+  top: Point2;
+  brim: Point2;
+  radius: number;
+  /** Minor / major radius of the top ellipse in the front view. */
+  opening: number;
+  /** A band passing from under the opposite edge of the brim down to the temple. */
+  band: { part: string; seat: Point2; end: Point2 };
+  /** Centre and enclosing radius of the metal buckle on the front bow. */
+  buckle: { at: Point2; radius: number };
+  /** Optional cast from the moving brim onto the crown. Distance and penumbra in drawing pixels. */
+  contact?: {
+    alpha: number;
+    depth: number;
+    soft: number;
+    /** Horizontal UV interval from the lifted edge to full contact. */
+    ramp?: Point2;
+  };
+  /** A pendant carried by the pin joined to the brim. */
+  pin: Point2;
+  pendant: Point2;
+  /** Hanging ribbon, with two weighted ends branching below the loop. */
+  ribbon: {
+    part: string;
+    /** The back of a loop uses the same material coordinates and swing as the front. */
+    returnPart?: string;
+    tie: Point2;
+    ends: readonly [Point2, Point2];
+  };
+}
+
+export interface BodiceRig {
+  /** Base of the neck and centres of the two metal ornaments in canvas pixels. */
+  neck: Point2;
+  choker: Point2;
+  buckle: Point2;
+  lapel: string;
+  /** Contact point of the hand lying across the chest. */
+  wrist: Point2;
+  /** A soft toy painted on a sleeve, carried at a fixed point on the chest. */
+  plush: { part: string; at: Point2 };
+}
+
+export interface SkirtDrape {
+  waist: Point2;
+  /** Vertical rest levels of the lowest frill and shoe attachment, and half width of the skirt. */
+  hem: number;
+  feet: number;
+  halfWidth: number;
+  panels: readonly [{ part: string; at: Point2 }, { part: string; at: Point2 }];
+  cord: string;
+}
+
+export interface CordBridge {
+  part: string;
+  /** Start and end of the illustrated arc, each [x, y, slope, line width] in model space. */
+  from: readonly [number, number, number, number];
+  to: readonly [number, number, number, number];
+  ink: readonly [number, number, number];
+  /** Restore the luminance of the surviving line when the matte darkened it. */
+  lift?: number;
+}
+
 export interface CharacterRenderConfig {
+  /** Native display scale with optional anisotropic filtering and a small LOD bias. */
+  sampling?: {
+    anisotropy: number;
+    mipBias: number;
+    /** Only apply the extra filter to these groups. Native display resolution stays global. */
+    filterGroups?: readonly Live2DPartMeta['group'][];
+  };
+  /** Continue a cut cord through gaps exposed when the skirt moves. */
+  cordBridge?: CordBridge;
+  skirtDrape?: SkirtDrape;
+  bodice?: BodiceRig;
+  /** Power applied to the procedural cheek tint when blush is already painted. */
+  cheekCurve?: number;
+  /** Visibility of lash and brow tips through side locks relative to the fringe. */
+  sideHairThrough?: number;
   bangsShadow: {
+    /** Optional RGB tint in the texture's [0, 1] color space. */
+    color?: [number, number, number];
+    /** Limit a split fringe to one shadow per forehead pixel. */
+    singleLayer?: boolean;
+    /** Signed offsets along the skull, in drawing pixels, for locks on a curved forehead. */
+    inset?: Readonly<Record<string, number>>;
+    /** Filter radius in canvas px for the joined shadow. */
+    soft?: number;
     alpha: number;
     offsetY: number;
     /**
@@ -54,12 +154,16 @@ export interface CharacterRenderConfig {
    * the white's bottom edge the same way, so none of the face shows under a narrowed eye.
    */
   lashBend?: boolean;
+  /** Ease the drawn lashes into an upturned smile without swapping artwork during a blink. */
+  smileBend?: boolean;
   /**
    * Mouth outlines keep their drawn width as the mouth stretches: the open mouth's layers and
    * the rounded mouth get a vertex every pixel, and those near the outline keep their rest
    * distance to it, so A, I, E, O and U all show the same line.
    */
   mouthLine?: boolean;
+  /** Keep the line and opening registered, with a screen-filtered contour. */
+  lipSeam?: import('./lipSeam').LipSeamConfig;
   /**
    * Per-character hair physics tuning on top of the user's physics settings. Both default to 1.
    * `damping` scales the hair chains' damping (bangs, side, back, ahoge): higher settles faster.
@@ -78,6 +182,40 @@ export interface CharacterRenderConfig {
    */
   hairHang?: number;
   /**
+   * Front hair and headwear turned as one solid about the head's axis, roots and tips alike;
+   * replaces the root pinning of hairRootPin for the front hair.
+   */
+  headSolid?: {
+    /** Middle of the dome's base (ear height), canvas px. */
+    at: readonly [number, number];
+    /** Half width, height, depth of the hair's dome, px. */
+    radii: readonly [number, number, number];
+    /** Degrees at a full turn, look up, look down, as the face turns. */
+    turn: number;
+    up: number;
+    down: number;
+    /** px the neck carries the head at a full turn, and what a full look up and down adds. */
+    neck: readonly [number, number, number];
+    /** Depth of the continuous cheek surface at the nose bridge, px. */
+    faceDepth?: number;
+    /** Shoulder of the front hair's depth profile, 0..1. Eases the turn at the temples. */
+    hairRoundness?: number;
+    /** How far the back of the head (globeLayer `behind`) lies behind the axis, px. */
+    back?: number;
+    /**
+     * How much of that way round the back of the head goes at each sixth of a full turn, head
+     * turned to the viewer's left and right: evens out how fast it comes into view. Default 1.
+     */
+    backKeys?: { left: readonly number[]; right: readonly number[] };
+    /** A stiff hat: how far it stands in front of the head's axis, px. */
+    headwear?: {
+      depth: number;
+      shape?: HatShape;
+      /** A clip on the hair sewn to it: the seam, and over what length the clip leaves it, px. */
+      join?: { part: string; at: readonly [number, number]; reach: number };
+    };
+  };
+  /**
    * Arc-face turn: the roots of the bangs and side locks stay on the crown (rigging spec: the
    * roots on top of the head do not move). Points above at[1] take the head surface's motion
    * at `at` (as hair of `kind` has it there, like a hat's headAnchor); below, the pin fades
@@ -87,6 +225,10 @@ export interface CharacterRenderConfig {
     at: readonly [number, number];
     kind: 'bangs' | 'side' | 'back' | 'headwear';
     band: number;
+    /** How far strands arc over the round of the skull on a turn: 0 straight, 1 level at the tips. */
+    arc?: number;
+    /** With arc: the edge of the headwear over the front hair, points in order of x. The arc starts there. */
+    edge?: readonly (readonly [number, number])[];
   };
   /**
    * Arc-face turn, the back of the head as a globe (rigging spec §5.3): the back hair's
@@ -94,13 +236,27 @@ export interface CharacterRenderConfig {
    * behind the head instead of the whole layer sliding. `rim` px: how far in from the outline
    * the turn reaches full strength. Applies above the neck; hanging lengths are unchanged.
    */
-  backHairGlobe?: { rim: number };
+  backHairGlobe?: {
+    rim: number;
+    /** Paint the revealed side of the turning hemisphere over the inner locks. */
+    cover?: boolean;
+    /** Effective depth in px of the long locks draped over the shoulders. */
+    drapeDepth?: number;
+    /** RGBA control colour for the shaded roots behind the jaw. */
+    nape?: readonly [number, number, number, number];
+    finish?: Readonly<Record<string, HairFinish>>;
+  };
   /**
    * With render.light: the jaw (face) and side locks cast a soft shadow on the body layer, so
    * the neck and collar are shaded under the head and the shadow moves as it turns and nods.
    * depth: how far in front of the neck each caster stands, canvas px.
    */
-  neckShadow?: { alpha: number; soft: number; depth: { face: number; side: number } };
+  neckShadow?: {
+    alpha: number;
+    color?: [number, number, number];
+    soft: number;
+    depth: { face: number; side: number };
+  };
   /**
    * Arc-face rigs, BodyAngleX: the upper torso turns as a cylinder. The front of the chest
    * (collar, bow) travels `front` eye spans toward the turn at full BodyAngleX while the
@@ -118,6 +274,7 @@ export interface CharacterRenderConfig {
 
 export interface BackHairShadow {
   alpha: number;
+  color?: [number, number, number];
   offsetX: number;
   offsetY: number;
   soft: number;
@@ -131,6 +288,10 @@ export interface BackHairShadow {
 /** A directional light: unit vector toward the light, x right, y down, z toward the viewer. */
 export interface SceneLight {
   dir: readonly [number, number, number];
+  /** Filter joined cast coverage in drawing space. */
+  softCast?: boolean;
+  /** Maximum grazing reach as a factor of front-facing length. */
+  maxReach?: number;
 }
 
 export interface HairPhysicsTuning {
@@ -198,10 +359,73 @@ export interface FaceTurnShape {
   readonly neckFlareUp?: number;
   /** 0–1: how firmly the hidden top of the neck hangs from the jaw on a collar-pinned rig. */
   readonly neckHang?: number;
+  /**
+   * Narrows the far eye on a turn where it would reach past the face's outline. 0 (default)
+   * off, 1 ends the eye on the outline; between, its lashes still stand out past it a little.
+   */
+  readonly eyeInside?: number;
   /** Each eye's lids arch into an n looking up (corners drop), flatten looking down. 0 = off. */
   readonly eyeArch?: number;
   /** Looking down the upper lid comes down over the eye (half closed). 0 = off. */
   readonly eyeLidDown?: number;
+}
+
+/** Looking 20 degrees down, level and 20 degrees up. */
+export type PitchTriple = readonly [down: number, level: number, up: number];
+
+/**
+ * Where a painted feature sits on the turning face, on top of the built-in projection. Canvas px
+ * in the face's own frame (along and across the eye line) at 20 degrees. The feature moves as
+ * one piece, so its drawing keeps the shape the projection gives it.
+ */
+export interface FeaturePlace {
+  /** Travel toward the turn with the head turned 20 degrees; mirrored for the other side. */
+  readonly turn?: PitchTriple;
+  /**
+   * Share of the whole shift left at a full 30 degree turn, eased in from 20 degrees on, for a
+   * feature that would run into the far eye. Without it the travel goes on growing with the turn.
+   */
+  readonly turnEnd?: number;
+  /** Drop with the head pitched 20 degrees, turned or not: [down, up]. */
+  readonly drop?: readonly [down: number, up: number];
+  /** Eyes only: further drop of the eye on the far side with the head turned 20 degrees. */
+  readonly far?: PitchTriple;
+  /** Nose only: [x, y, radius] of nose shading painted on the face, which goes with the nose. */
+  readonly skin?: readonly [x: number, y: number, radius: number];
+  /** Nose only: what the closed mouth's layer shows above this canvas y is the nose's line. */
+  readonly lineAbove?: number;
+}
+
+/**
+ * Tucks in the corner of the jaw on the side turned toward the viewer, fading out along the
+ * outline toward the chin and the ear and across the cheek. Lengths in eye spans except `turn`.
+ */
+export interface JawPlace {
+  /** Canvas px the corner moves in with the head turned 20 degrees, and no more than that at 30; mirrored for the other side. */
+  readonly turn: PitchTriple;
+  /** Height of the corner below the eye line. */
+  readonly corner: number;
+  /** How far up the outline the shift reaches, looking down, level and up. */
+  readonly above: PitchTriple;
+  /** How far down the outline toward the chin it reaches. */
+  readonly below: number;
+  /** How far across the cheek it reaches. */
+  readonly across: number;
+  /** Share of the shift that also goes up. */
+  readonly lift: number;
+  /**
+   * The front hair lying on that corner goes in with it, by one field over all its layers: how
+   * far out from the jaw (looking down, level, up) and how far below the corner it reaches.
+   */
+  readonly hair?: { readonly out: PitchTriple; readonly below: number };
+}
+
+/** Feature placement over the head angles (rig.json faceTurn.place). */
+export interface FaceTurnPlace {
+  readonly eyes?: FeaturePlace;
+  readonly nose?: FeaturePlace;
+  readonly mouth?: FeaturePlace;
+  readonly jaw?: JawPlace;
 }
 
 /** Normalized schema-2 RigManifest with guaranteed pixel-space anchors and part pivots. */
@@ -211,6 +435,13 @@ export interface ParsedRigManifest {
     readonly neckJoin?: readonly [number, number];
     /** Per-character shaping of the procedural head turn; omitted fields keep the defaults. */
     readonly shape?: FaceTurnShape;
+    /** Moves the eyes, nose and mouth as whole pieces over the head angles. */
+    readonly place?: FaceTurnPlace;
+    /**
+     * Takes the waves out of the turned face's outline from cheek to chin: how far along the line
+     * the fit looks either way, in eye spans. Left out, the outline stays as the turn gives it.
+     */
+    readonly fairOutline?: number;
   };
   readonly schema: 2;
   readonly packId: CharacterId;
@@ -244,4 +475,4 @@ export interface ParsedRigManifest {
   readonly capabilities: RigCapabilities;
 }
 
-export type { HeadTurnConfig } from '../engine/head9Axis';
+export type { HeadTurnConfig } from '../engine/head9Axis.ts';

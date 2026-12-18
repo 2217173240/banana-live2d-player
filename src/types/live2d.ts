@@ -62,7 +62,10 @@ export type ParamId =
   | 'ParamRibbonSway'
   | 'ParamTailSway'
   | 'ParamBustX'
-  | 'ParamBustY';
+  | 'ParamBustY'
+  | 'ParamHeadRibbon1'
+  | 'ParamHeadRibbon2'
+  | 'ParamHeadPendant';
 
 export type ParamGroupId = 'head' | 'eyes' | 'brows' | 'mouth' | 'body' | 'physics';
 
@@ -99,11 +102,13 @@ export type { PartAngleFade } from '../engine/angleFade.ts';
 
 import type { PartAngleFade } from '../engine/angleFade.ts';
 
+export const PART_GROUPS = ['hair', 'head', 'face', 'accessory', 'body'] as const;
+
 export interface Live2DPartMeta {
   id: string;
   name: string;
   nameZh: string;
-  group: 'hair' | 'head' | 'face' | 'accessory' | 'body';
+  group: (typeof PART_GROUPS)[number];
   src: string;
   zIndex: number;
   pivot: [number, number];
@@ -172,13 +177,15 @@ export interface Live2DPartMeta {
    * turn the whole piece swings about its roots by the turn at its own centre, so the pieces
    * on the near side spread apart and those on the far side close up instead of stretching.
    */
-  strandGroup?: boolean;
+  strandGroup?: boolean | number;
   /**
    * The back of the head as a globe in three layers (rigging spec §5.3): `base` keeps the round
    * outline on the head, `fill` (painted wider, clipped to the base) rolls out from behind as
-   * the head turns, `line` is the outline drawn over both and moves with the base.
+   * the head turns, `line` is the outline drawn over both and moves with the base. `behind` is
+   * the back of the head: drawn below all of them, hidden from the front, it comes out on the
+   * side the head turns away from (render.headSolid.back).
    */
-  globeLayer?: 'base' | 'fill' | 'line';
+  globeLayer?: 'base' | 'fill' | 'line' | 'behind';
   /** A strand of back hair that bends along its own centre line, root still, tip swinging most. */
   strand?: StrandSpec;
 }
@@ -975,6 +982,39 @@ export const PARAM_DEFINITIONS: ParamDefinition[] = [
     id: 'ParamBustY',
     label: 'Bust Bounce',
     labelZh: '胸部上下摇',
+    group: 'physics',
+    min: -1.2,
+    max: 1.2,
+    defaultValue: 0,
+    step: 0.01,
+    readOnlyPhysics: true,
+  },
+  {
+    id: 'ParamHeadRibbon1',
+    label: 'Head ribbon bend',
+    labelZh: '头饰飘带中段',
+    group: 'physics',
+    min: -1.2,
+    max: 1.2,
+    defaultValue: 0,
+    step: 0.01,
+    readOnlyPhysics: true,
+  },
+  {
+    id: 'ParamHeadRibbon2',
+    label: 'Head ribbon ends',
+    labelZh: '头饰飘带末端',
+    group: 'physics',
+    min: -1.2,
+    max: 1.2,
+    defaultValue: 0,
+    step: 0.01,
+    readOnlyPhysics: true,
+  },
+  {
+    id: 'ParamHeadPendant',
+    label: 'Head pendant',
+    labelZh: '头饰垂坠',
     group: 'physics',
     min: -1.2,
     max: 1.2,

@@ -27,7 +27,7 @@ import type { HairPhysicsTuning } from '../characters/types.ts';
  * - High-frequency Outer Eyelash Wing micro-wiggle
  * - 2-step Heavy Pleated Skirt cloth pendulum
  * - 3-step Light Dangling Ribbon & Hip Pouch pendulum
- * - 3-step Aquatic Whale Tail coupled S-wave pendulum (Dafeiyu)
+ * - 3-step Aquatic Whale Tail coupled S-wave pendulum
  * - Smooth Shoulder/Sleeve Arm follow-through
  * - 2D under-damped Bust spring (drives the renderer's local chest mesh-deform field)
  */

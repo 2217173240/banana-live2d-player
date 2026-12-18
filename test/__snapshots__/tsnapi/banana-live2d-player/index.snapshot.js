@@ -103,6 +103,9 @@ export class Live2DPhysicsEngine {
   stepBust(_, _, _, _, _, _, _, _, _, _, _) {}
 }
 export class Live2DWebGLRenderer {
+  defaultAssets
+  loaderIds
+  nextLoaderId
   canvas
   gl
   program
@@ -116,6 +119,7 @@ export class Live2DWebGLRenderer {
   fringeFrame
   tongue
   fine
+  lips
   lashThroughParts
   browParts
   head9AxisDeformers
@@ -208,6 +212,9 @@ export class Live2DWebGLRenderer {
   fSmileClosedL
   fSmileClosedR
   fLashBend
+  layout
+  lidL
+  lidR
   fMouthLine
   fPoutBlend
   fOpenAlpha
@@ -251,7 +258,24 @@ export class Live2DWebGLRenderer {
   noseRest
   facePass
   uMode
+  castTransform
+  uCastStep
+  uCastRamp
+  uCast
   uShadowCol
+  hairMaterial
+  bodice
+  skirtSurface
+  cullEmpty
+  sampling
+  cordMaterial
+  headwear
+  napePivot
+  napeActive
+  uLidShade
+  lidShade
+  uLashFold
+  lashFoldActive
   uVClip
   cachedVClipX
   cachedVClipY
@@ -292,13 +316,11 @@ export class Live2DWebGLRenderer {
   dropCharacter() {}
   handleContextLost
   handleContextRestored
-  defaultResolveAssetUrl
-  defaultLoadImage
   constructor(_, _) {}
   initProgramAndUniforms() {}
   bindUniformLocations() {}
   resetGlStateCache() {}
-  getRigCacheKey(_) {}
+  getRigCacheKey(_, _) {}
   releaseParts(_) {}
   activateRigEntry(_, _) {}
   markHead9AxisDirty() {}
@@ -308,13 +330,15 @@ export class Live2DWebGLRenderer {
   getPartPositions(_) {}
   getPartTriangles(_) {}
   getPartLiveOpacity(_) {}
+  bindStrand(_, _, _) {}
   updatePartGeometry(_, _, _) {}
+  refreshClothAnchors() {}
   updatePartState(_) {}
   shouldDeformFrame(_) {}
   gazeTravelFor(_) {}
   rotate2DInPlace(_, _, _, _, _) {}
   applyBustFieldInPlace(_, _) {}
-  evalBodyPointInPlace(_, _, _, _) {}
+  evalBodyPointInPlace(_, _, _, _, _) {}
   applyHeadTransformInPlace(_, _, _, _, _, _) {}
   faceProfileCache
   jawCache
@@ -326,18 +350,35 @@ export class Live2DWebGLRenderer {
   keepMouthLineInPlace(_, _, _, _, _, _) {}
   lidYAt(_, _, _) {}
   lidOutside(_, _) {}
+  lidAcross(_, _) {}
+  lidAway(_) {}
+  lidInnerSide(_) {}
+  shutLineY(_, _, _) {}
   lidEdges(_) {}
   faceRestToLiveInPlace(_, _) {}
+  eyeEndsFor() {}
   faceProfileFor(_) {}
+  fairRowsCache
+  fairRowsFor() {}
   setNoseUniforms(_) {}
-  relaxHairInPlace(_) {}
-  frontHairInPlace(_, _, _, _, _, _, _) {}
+  locks
+  prepareLocks(_, _) {}
+  relaxHairInPlace(_, _) {}
+  frontHairInPlace(_, _, _, _, _, _, _, _, _) {}
   frontFieldInPlace(_, _, _, _, _) {}
+  tuck
+  prepareTuck() {}
+  tuckHairInPlace() {}
+  placeOnCrown(_, _, _, _, _, _) {}
   crownSeatInPlace(_, _, _) {}
+  drawSoftCast(_, _, _, _, _, _) {}
   drawCastShadow(_, _, _, _, _, _) {}
   clearEyesInPlace(_, _, _, _, _) {}
   eyeGuard
   readyEyeGuard() {}
+  blendHairRim(_, _, _, _) {}
+  drapeRear(_, _, _, _) {}
+  projectLength
   innerBackSway(_, _) {}
   globeWeights(_) {}
   applyHairTransformInPlace(_, _, _, _, _, _) {}
@@ -345,23 +386,38 @@ export class Live2DWebGLRenderer {
   prepareFrameKinematics(_, _, _, _, _) {}
   gripTarget
   gripSelf
-  glueEntries
   applyGlue(_) {}
   getGluePairs(_) {}
   applyGripBindings() {}
   deformPart(_, _, _) {}
-  drawClipMask(_, _, _, _) {}
+  beginMask(_, _) {}
+  bindMask(_) {}
   endClip() {}
   setStencilTest(_) {}
   setColorMask(_) {}
   setBlend(_, _, _) {}
   drawPartMesh(_, _, _, _, _, _, _, _) {}
+  getManifest() {}
   render(_, _, _) {}
   isOpaqueAtClientPoint(_, _, _) {}
   faceClientPoint() {}
-  getManifest() {}
   captureSnapshot() {}
   dispose() {}
+}
+export class ModelMotionPlayer {
+  idle
+  idles
+  idleWeight
+  clicks
+  onChange
+  constructor(_) {}
+  setIdle(_) {}
+  play(_) {}
+  stop() {}
+  sample(_, _, _) {}
+  sampleIdle(_, _, _) {}
+  repeats(_) {}
+  sampleClicks(_, _) {}
 }
 export class MouthDetail {
   press
@@ -415,26 +471,33 @@ export function createDefaultPhysicsConfig(_) {}
 export function createDefaultRenderOptions(_) {}
 export async function createPlayer(_, _) {}
 export function deriveRigCapabilities(_, _, _, _) {}
+export function extraLabels(_) {}
 export function haveParamsChanged(_, _, _) {}
 export function isRigRole(_) {}
 export async function loadRigFromUrl(_, _) {}
 export function movesWithHead(_) {}
+export function parseModelMotions(_) {}
 export function parseRigManifest(_, _, _) {}
+export function refineRender(_, _, _) {}
 export function resolveArmAnchor(_, _, _) {}
 export function resolveCanvasPixelCoords(_, _, _, _, _) {}
 export function resolveHeadFinAnchor(_, _, _) {}
 export function resolveRigAssetUrl(_, _) {}
 export function resolveRole(_) {}
+export function rigLayout(_, _) {}
 export function roleFromName(_, _) {}
 export function selectTailSpine(_, _) {}
 // #endregion
 
 // #region Variables
+export var DEFAULT_PHYSICS_CHAINS /* const */
 export var EXPRESSION_PRESETS /* const */
+export var extraMirrorChannels /* const */
 export var followsGaze /* const */
 export var isEyeRole /* const */
 export var isMouthRole /* const */
 export var PARAM_DEFINITIONS /* const */
+export var PART_GROUPS /* const */
 export var Role /* const */
 export var ROLE_NAMES /* const */
 export var TONGUE_OPENS_MOUTH /* const */

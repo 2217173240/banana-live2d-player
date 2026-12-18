@@ -8,8 +8,26 @@ import {
   type RenderOptions,
   type RigManifest,
 } from '../types/live2d.ts';
-import type { RigBustConfig, EyeGazeConfig, FaceTurnShape } from '../characters/types.ts';
+import type { RigBustConfig, EyeGazeConfig } from '../characters/types.ts';
+import { castProjection, lightReach } from './castLight.ts';
 import { resolveCanvasPixelCoords } from './canvasCoords.ts';
+import { computeMouthScaleX, computePoutBlend } from './fineMouth.ts';
+import {
+  computeTailSpineSet,
+  computeUnifiedSkirtBounds,
+  resolveArmAnchor,
+  resolveHeadFinAnchor,
+  selectTailSpine,
+} from './rigAnchors.ts';
+import { rigLayout } from './rigLayout.ts';
+import {
+  TURN_RAD,
+  type AlphaMap,
+  type FaceProfile,
+  SkullSurface,
+  smoothstep01,
+} from './skullSurface.ts';
+import { createProgram } from './characterProgram.ts';
 import { evalBezierPath1D, evalCubicWarpDeltaInto } from './bezierWarp.ts';
 import {
   CROWN_DEPTH_X,
@@ -26,7 +44,20 @@ import {
   type GripGridMesh,
 } from './gripBinding.ts';
 import { buildStrands, type Strand } from './strandBend.ts';
-import { HAIR_KEYFORMS, hairKeyformOffset, type HairKind } from './hairKeyforms.ts';
+import type { FairRows } from './outlineFair.ts';
+
+import { Headwear } from './headwear.ts';
+import { releaseTilt, paintedGrid } from './rearHair.ts';
+import { LidProjection } from './lidProjection.ts';
+import { LipSeam } from './lipSeam.ts';
+import { FrontHair } from './frontHair.ts';
+import { Bodice, upperChest } from './bodice.ts';
+import { SkirtSurface } from './skirtDrape.ts';
+import { paintedCells } from './paintedCells.ts';
+import { TextureSampler, samplingForGroup } from './textureSampling.ts';
+import { CordMaterial } from './cordBridge.ts';
+import { HairMaterial } from './hairMaterial.ts';
+
 import {
   closedEyeAlpha,
   eyeGaze,
@@ -38,15 +69,7 @@ import {
 } from './eyeOverlays.ts';
 import { FringeFrame, drivesFringeEffects, fringeShadowAlpha, isDrawn } from './bangsLayers.ts';
 import { TongueFrame, mouthCavityDrawn } from './tongue.ts';
-import {
-  Role,
-  followsGaze,
-  isCavityTongueName,
-  isEyeRole,
-  isMouthRole,
-  resolveRole,
-  type RigRole,
-} from './rigRoles.ts';
+import { Role, followsGaze, isCavityTongueName, resolveRole, type RigRole } from './rigRoles.ts';
 import {
   createHead9AxisDeformerState,
   head9AxisDeformerPointCount,
@@ -71,24 +94,14 @@ import {
   easeOutward,
   outwardSwingLimit,
   sampleDrape,
+  bindDrape,
+  drapeDrive,
+  sleeveBreath,
+  sleeveFlutter,
   type ArmSwingConfig,
 } from './armFrame.ts';
 import { BodyShift } from './bodyShift.ts';
-import {
-  computeMouthScaleX,
-  computePoutBlend,
-  MouthDetail,
-  noseWrinkleLiftY,
-  wrinkleNoseInto,
-} from './fineMouth.ts';
-import {
-  computeTailSpineSet,
-  computeUnifiedSkirtBounds,
-  resolveArmAnchor,
-  resolveHeadFinAnchor,
-  selectTailSpine,
-  type TailSpineSet,
-} from './rigAnchors.ts';
+import { MouthDetail, noseWrinkleLiftY, wrinkleNoseInto } from './fineMouth.ts';
 
 const PARAM_KEYS: readonly ParamId[] = PARAM_DEFINITIONS.map((d) => d.id);
 /** A parameter's value this frame; one that is not a number counts as the parameter at rest. */
@@ -99,173 +112,6 @@ const paramOrRest = (p: ParamValues, i: number): number => {
 };
 /** Clamped to 0..1; anything that is not a number is 0. */
 const unit01 = (v: number): number => (v > 0 ? (v < 1 ? v : 1) : 0);
-
-// Orthographic head in the illustration's eye-line coordinate frame.
-// The shared cap is the rest surface for ear sockets, crown and hair roots.
-// Distance from eye line to the lower face silhouette in interocular units.
-// Measured from the alpha boundary in each bundled illustration's local axes.
-
-// Head yaw at ParamAngleX = 30. The far eye of reference rigs keeps about half its width.
-const TURN_RAD = 0.66;
-
-// Outline of a turned face, measured on a hand-rigged reference model: how far
-// each edge moves when the head turns, relative to the same pitch without the
-// turn, at the heights in TURN_ROWS (forehead -> chin tip), in units of the front
-// face width. Rows: AngleY -30, -15, 0, 15, 30, each at AngleX 15 then 30. Level,
-// the near side flattens into the side of the head and the jaw becomes one
-// diagonal; looking up the turn barely reshapes the face, looking down it does so
-// more. The chin tip swings about 27% of the face width at every pitch, but over
-// the last few percent of the height only, so the rows thicken toward the chin:
-// spread over a coarser step the swing shears the jaw into a jutting wedge.
-const TURN_ROWS = [
-  0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.85, 0.9, 0.94, 0.97, 0.99, 1,
-] as const;
-const TURN_NEAR: readonly (readonly number[])[] = [
-  [
-    0.172, 0.173, 0.176, 0.166, 0.134, 0.109, 0.101, 0.097, 0.094, 0.092, 0.088, 0.097, 0.111,
-    0.128, 0.133,
-  ], // AngleX 15, AngleY -30
-  [
-    0.268, 0.33, 0.34, 0.331, 0.286, 0.228, 0.205, 0.198, 0.189, 0.188, 0.179, 0.199, 0.232, 0.257,
-    0.275,
-  ], // AngleX 30, AngleY -30
-  [
-    0.117, 0.143, 0.151, 0.149, 0.13, 0.108, 0.09, 0.081, 0.083, 0.087, 0.09, 0.105, 0.113, 0.13,
-    0.136,
-  ], // AngleX 15, AngleY -15
-  [
-    0.182, 0.276, 0.298, 0.294, 0.268, 0.219, 0.181, 0.163, 0.169, 0.177, 0.181, 0.206, 0.23, 0.263,
-    0.282,
-  ], // AngleX 30, AngleY -15
-  [
-    0.055, 0.114, 0.13, 0.131, 0.124, 0.107, 0.082, 0.063, 0.072, 0.08, 0.092, 0.104, 0.119, 0.131,
-    0.145,
-  ], // AngleX 15, AngleY 0
-  [
-    0.111, 0.228, 0.26, 0.262, 0.251, 0.214, 0.163, 0.127, 0.143, 0.158, 0.179, 0.205, 0.231, 0.265,
-    0.282,
-  ], // AngleX 30, AngleY 0
-  [
-    0.013, 0.065, 0.082, 0.087, 0.087, 0.073, 0.058, 0.046, 0.053, 0.06, 0.069, 0.078, 0.099, 0.126,
-    0.139,
-  ], // AngleX 15, AngleY 15
-  [
-    0.009, 0.124, 0.163, 0.175, 0.175, 0.153, 0.121, 0.095, 0.099, 0.109, 0.119, 0.133, 0.175,
-    0.233, 0.273,
-  ], // AngleX 30, AngleY 15
-  [
-    -0.056, 0.016, 0.038, 0.048, 0.049, 0.042, 0.034, 0.034, 0.038, 0.043, 0.046, 0.048, 0.081,
-    0.125, 0.14,
-  ], // AngleX 15, AngleY 30
-  [
-    -0.108, 0.03, 0.07, 0.096, 0.102, 0.096, 0.076, 0.068, 0.064, 0.067, 0.07, 0.057, 0.073, 0.163,
-    0.226,
-  ], // AngleX 30, AngleY 30
-];
-const TURN_FAR: readonly (readonly number[])[] = [
-  [
-    0.13, 0.056, 0.025, 0.012, 0.007, 0.012, 0.017, 0.041, 0.062, 0.072, 0.081, 0.091, 0.108, 0.121,
-    0.127,
-  ], // AngleX 15, AngleY -30
-  [
-    0.216, 0.115, 0.08, 0.065, 0.062, 0.067, 0.071, 0.114, 0.148, 0.159, 0.177, 0.196, 0.225, 0.249,
-    0.264,
-  ], // AngleX 30, AngleY -30
-  [
-    0.054, 0.034, 0.011, 0.002, 0.002, 0.005, 0.01, 0.033, 0.056, 0.063, 0.072, 0.084, 0.107, 0.121,
-    0.13,
-  ], // AngleX 15, AngleY -15
-  [
-    0.126, 0.08, 0.056, 0.049, 0.05, 0.057, 0.06, 0.097, 0.136, 0.143, 0.163, 0.185, 0.22, 0.248,
-    0.266,
-  ], // AngleX 30, AngleY -15
-  [
-    0.037, 0.006, -0.005, -0.006, -0.004, 0.002, 0.007, 0.023, 0.05, 0.056, 0.061, 0.081, 0.104,
-    0.121, 0.129,
-  ], // AngleX 15, AngleY 0
-  [
-    0.081, 0.033, 0.028, 0.032, 0.037, 0.048, 0.051, 0.08, 0.125, 0.131, 0.139, 0.173, 0.213, 0.251,
-    0.266,
-  ], // AngleX 30, AngleY 0
-  [
-    -0.022, -0.042, -0.048, -0.048, -0.039, -0.034, -0.021, 0.004, 0.034, 0.039, 0.041, 0.063,
-    0.096, 0.117, 0.129,
-  ], // AngleX 15, AngleY 15
-  [
-    -0.029, -0.061, -0.059, -0.049, -0.032, -0.022, -0.005, 0.049, 0.093, 0.097, 0.11, 0.15, 0.208,
-    0.249, 0.267,
-  ], // AngleX 30, AngleY 15
-  [
-    -0.038, -0.079, -0.086, -0.083, -0.067, -0.063, -0.046, -0.017, 0.015, 0.024, 0.03, 0.048,
-    0.078, 0.113, 0.132,
-  ], // AngleX 15, AngleY 30
-  [
-    -0.088, -0.141, -0.133, -0.116, -0.09, -0.077, -0.046, 0.02, 0.06, 0.067, 0.087, 0.13, 0.192,
-    0.248, 0.272,
-  ], // AngleX 30, AngleY 30
-];
-
-function sampleRows(t: readonly number[], f: number): number {
-  f = Math.max(0, Math.min(1, f));
-  let i = 0;
-  while (i < TURN_ROWS.length - 2 && TURN_ROWS[i + 1] < f) i++;
-  const g0 = TURN_ROWS[i],
-    g1 = TURN_ROWS[i + 1];
-  return t[i] + ((t[i + 1] - t[i]) * (f - g0)) / (g1 - g0);
-}
-
-/** Edge shift toward the turn at height f, for |yaw| and pitch in [-1, 1]. */
-function turnShift(
-  t: readonly (readonly number[])[],
-  yaw: number,
-  pitch: number,
-  f: number
-): number {
-  const a = Math.min(1, Math.abs(yaw));
-  const pt = (Math.max(-1, Math.min(1, pitch)) + 1) * 2;
-  const pi = Math.min(3, Math.floor(pt)),
-    pf = pt - pi;
-  const at = (row: number) => {
-    const half = sampleRows(t[row * 2], f);
-    return a <= 0.5 ? half * a * 2 : half + (sampleRows(t[row * 2 + 1], f) - half) * (a * 2 - 1);
-  };
-  return at(pi) + (at(pi + 1) - at(pi)) * pf;
-}
-
-// How far painted features swing with the turn, by pitch (AngleY -30 ... 30),
-// relative to a level head. Looking up, the face plane tips back and the features
-// travel a shorter arc; looking down they travel a longer one.
-const EYE_SWAY = [1.11, 1.02, 0.955, 0.79, 0.63] as const;
-const NOSE_SWAY = [1.13, 1.05, 0.99, 0.88, 0.79] as const;
-const MOUTH_SWAY = [1.08, 1.04, 0.99, 0.93, 0.875] as const;
-
-// Tilt of the face's horizontal lines (eye line, brows, mouth) on a turn, per unit
-// turn. Level, the near side drops and the far side lifts a little; looking down the
-// lines bow into a U and the far side lifts steeply; looking up they bow into an n,
-// so the tilt reverses and the far side drops (rigging spec §5.2, §5.4).
-const TILT_LEVEL = 0.074;
-const TILT_UP = 0.62;
-const TILT_DOWN = 0.65;
-const DEFAULT_FACE_TURN_SHAPE: Required<FaceTurnShape> = {
-  farEye: 0,
-  tiltLevel: TILT_LEVEL,
-  tiltUp: TILT_UP,
-  tiltDown: TILT_DOWN,
-  foreheadUp: 0,
-  lowerDown: 0,
-  bow: 1,
-  mouthBow: 0,
-  neckUp: 0,
-  jawShadowUp: 0,
-  sideHairNear: 0,
-  pitchExtra: 0,
-  pitchExtraDown: 0,
-  mouthDown: 0,
-  neckFlareUp: 0,
-  neckHang: 0,
-  eyeArch: 0,
-  eyeLidDown: 0,
-};
 
 // How the upper body of a shoulder rig follows the body angles, in eye spans, measured
 // on the reference rig. A sideways lean swings it about half as far as the generic rig
@@ -278,58 +124,49 @@ const BODY_BACK_RISE = 0.1; // at full backward lean
 const BODY_PITCH_NECK = 0.04; // head against chest, at full lean either way
 const BODY_UPPER = 0.8; // part of the upper span, up from the hips, over which the lean builds
 
-// Vertical squeeze of the eyes about the eye line, per unit of pitch, after the reference
-// rig: looking up they hold their height, looking down the lids narrow them.
-const EYE_OPEN_UP = -0.016;
-const EYE_OPEN_DOWN = 0.111;
-// Added on a full turn, for the eye turning away and the one turning toward the viewer.
-const EYE_FAR_UP = 0.064;
-const EYE_FAR_DOWN = 0.075;
-const EYE_NEAR_DOWN = 0.032;
-
-// Width of a fully turned face relative to the front view. The turn foreshortens
-// linearly with the angle, the way a rig blends its front and side keyframes: half
-// way round the face is already half as narrowed, so even a small turn reads as one.
-const TURN_SQUEEZE = 0.717;
-// How far the ears move against a full nod, in spans.
-const EAR_PITCH = 0.13;
 // How much narrower the far cat ear gets on a full turn; the near one keeps its width.
 const CAT_EAR_FAR_NARROW = 0.2;
-// Extra travel of the fringe over the eyes on a full turn and a full pitch, in spans.
-const BANGS_LEAD_X = 0.15;
+
 // How far a fringe strand group at the fringe's edge lags the middle on a full turn, in spans.
-const STRAND_GROUP_LAG = 0.12;
+const STRAND_GROUP_LAG = 0;
+/** Share of a front strand's length over which its curve sets in below the hat (hairRootPin.arc). */
+const CROWN_EASE = 0.25;
+/** Share of the level turn the crown and hat keep when the head also looks up, and the fringe's tips. */
+const CROWN_UP_TURN = 0.75;
+
+/** Where that curve has come down to level, in fringe heights below the fringe's top. */
+const ARC_END = 1.1;
+
+/** y at x on a line given by points in order of x, level past its ends. */
+function polylineY(line: readonly (readonly [number, number])[], x: number): number {
+  if (x <= line[0][0]) return line[0][1];
+  for (let i = 1; i < line.length; i++) {
+    const [x1, y1] = line[i];
+    if (x > x1) continue;
+    const [x0, y0] = line[i - 1];
+    return y0 + ((y1 - y0) * (x - x0)) / Math.max(1e-6, x1 - x0);
+  }
+  return line[line.length - 1][1];
+}
+
+/**
+ * Canvas x whose turn a strandGroup piece takes: its own middle, or the x the rig names. Pieces
+ * naming the same x move as one, so the cut between them never opens.
+ */
+function strandGroupX(group: boolean | number | undefined, b: PartRect): number {
+  if (typeof group === 'number') return group;
+  return group ? b.x + b.w / 2 : NaN;
+}
+
+/** Looking down and aside: share of a fringe tip's overlap with the far eye that it lifts by. */
+const FAR_EYE_LIFT = 1.1;
 // Length over which the back hair passes from the head's turn to its hanging motion, from the jaw down, in spans.
 const BACK_HAND_OVER = 2.4;
 // Extra room a full turn opens between the eye's outer corner and the hair beside it, in spans.
 const EYE_CLEAR_TURN = 0.03;
-const BANGS_LEAD_Y = 0;
+
 // How far above its root, in spans, a cat ear meets the crown it moves with.
 const CAT_EAR_SEAT = 0.5;
-
-/**
- * Hair and headwear move by the reference rig's hair keyforms. Cat ears stand on the
- * fringe's crown; other headwear follows the reference's headdress.
- */
-function hairKindOf(role: RigRole): HairKind | null {
-  switch (role) {
-    case Role.HAIR_BANGS:
-    case Role.CAT_EAR:
-      return 'bangs';
-    case Role.HAIR_SIDE:
-      return 'side';
-    case Role.BACK_HAIR_WARP:
-    case Role.HAIR_BACK_STRAND:
-      return 'back';
-    case Role.AHOGE:
-    case Role.HEAD_FIN:
-    case Role.MAID_HEADDRESS:
-    case Role.PROP_HEAD:
-      return 'headwear';
-    default:
-      return null;
-  }
-}
 
 /** The role whose head-surface motion a part with headAnchor of each kind takes. */
 const HEAD_ANCHOR_ROLE = {
@@ -338,25 +175,6 @@ const HEAD_ANCHOR_ROLE = {
   back: Role.BACK_HAIR_WARP,
   headwear: Role.MAID_HEADDRESS,
 } as const satisfies Record<string, RigRole>;
-interface AlphaMap {
-  w: number;
-  h: number;
-  data: Uint8Array;
-}
-
-/** Front-view face outline in the eye-line frame (interocular span units). */
-interface FaceProfile {
-  v0: number;
-  step: number;
-  L: Float32Array;
-  R: Float32Array;
-  top: number;
-  bot: number;
-  width: number;
-  /** Outermost left and right edges over all rows. */
-  left: number;
-  right: number;
-}
 
 function readAlpha(img: HTMLImageElement): AlphaMap | null {
   try {
@@ -452,507 +270,8 @@ function measureMouthLines(
   }
 }
 
-function sampleTable(t: readonly number[], f: number): number {
-  const x = Math.max(0, Math.min(1, f)) * (t.length - 1);
-  const i = Math.min(t.length - 2, Math.floor(x));
-  return t[i] + (t[i + 1] - t[i]) * (x - i);
-}
-
-class SkullSurface {
-  chin = 1;
-  mouth = 0.6;
-  eyeAngle = 0;
-  active = false;
-  x = 0;
-  y = 0;
-  private cx = 0;
-  private cy = 0;
-  private c = 1;
-  private s = 0;
-  private size = 1;
-  private sinX = 0;
-  private cosX = 1;
-  private sinY = 0;
-  private cosY = 1;
-  private yaw = 0;
-  private pitch = 0;
-  private du = 0;
-  private dv = 0;
-  profile: FaceProfile | null = null;
-  private shape: Required<FaceTurnShape> = DEFAULT_FACE_TURN_SHAPE;
-  /** Sideways shift of the face toward the turn, in span units. */
-  pivotU = 0;
-  /** Sideways shift the neck gives the whole head, in span units. */
-  neckU = 0;
-  /** Vertical shift the neck gives the whole head when it pitches, in span units. */
-  neckV = 0;
-  private readonly hair = { du: 0, dv: 0 };
-  /** Where a rigid part takes its offset, in span units; NaN to offset each point. */
-  private anchorU = NaN;
-  private anchorV = NaN;
-  /** The anchor stands on the edge of the crown (a headband ear) rather than on the surface. */
-  private anchorLimb = true;
-
-  /**
-   * Moves a rigid part as one piece with the hair at a canvas point, raised by lift spans.
-   * limb: the point is on the edge of the crown, so a fringe dome treats it as its outline.
-   */
-  anchorAt(x: number, y: number, lift: number, limb = true): void {
-    this.anchorU = ((x - this.cx) * this.c + (y - this.cy) * this.s) / this.size;
-    this.anchorV = (-(x - this.cx) * this.s + (y - this.cy) * this.c) / this.size - lift;
-    this.anchorLimb = limb;
-  }
-
-  clearAnchor(): void {
-    this.anchorU = this.anchorV = NaN;
-  }
-
-  /** Traces the front-view face outline row by row in the eye-line frame. */
-  buildProfile(a: AlphaMap, b: { x: number; y: number; w: number; h: number }): FaceProfile | null {
-    if (!this.active) return null;
-    const corners = [
-      [b.x, b.y],
-      [b.x + b.w, b.y],
-      [b.x, b.y + b.h],
-      [b.x + b.w, b.y + b.h],
-    ];
-    let uMin = Infinity,
-      uMax = -Infinity,
-      vMin = Infinity,
-      vMax = -Infinity;
-    for (const [x, y] of corners) {
-      const u = ((x - this.cx) * this.c + (y - this.cy) * this.s) / this.size;
-      const v = (-(x - this.cx) * this.s + (y - this.cy) * this.c) / this.size;
-      uMin = Math.min(uMin, u);
-      uMax = Math.max(uMax, u);
-      vMin = Math.min(vMin, v);
-      vMax = Math.max(vMax, v);
-    }
-    const step = 0.02,
-      du = 0.008;
-    const n = Math.ceil((vMax - vMin) / step) + 1;
-    const L = new Float32Array(n).fill(NaN),
-      R = new Float32Array(n).fill(NaN);
-    for (let i = 0; i < n; i++) {
-      const v = vMin + i * step;
-      for (let u = uMin; u <= uMax; u += du) {
-        const x = this.cx + (u * this.c - v * this.s) * this.size;
-        const y = this.cy + (u * this.s + v * this.c) * this.size;
-        const px = Math.floor(((x - b.x) / b.w) * a.w),
-          py = Math.floor(((y - b.y) / b.h) * a.h);
-        if (px < 0 || py < 0 || px >= a.w || py >= a.h || a.data[py * a.w + px] < 128) continue;
-        if (Number.isNaN(L[i])) L[i] = u;
-        R[i] = u;
-      }
-    }
-    let first = -1,
-      last = -1;
-    for (let i = 0; i < n; i++)
-      if (!Number.isNaN(L[i])) {
-        if (first < 0) first = i;
-        last = i;
-      }
-    if (first < 0 || last - first < 10) return null;
-    const m = last - first + 1;
-    const pl = new Float32Array(m),
-      pr = new Float32Array(m);
-    let width = 0,
-      left = Infinity,
-      right = -Infinity;
-    for (let i = 0; i < m; i++) {
-      const k = first + i;
-      pl[i] = Number.isNaN(L[k]) ? pl[i - 1] : L[k];
-      pr[i] = Number.isNaN(R[k]) ? pr[i - 1] : R[k];
-      width = Math.max(width, pr[i] - pl[i]);
-      left = Math.min(left, pl[i]);
-      right = Math.max(right, pr[i]);
-    }
-    const v0 = vMin + first * step;
-    return { v0, step, L: pl, R: pr, top: v0, bot: v0 + (m - 1) * step, width, left, right };
-  }
-
-  edgeL = 0;
-  edgeR = 0;
-
-  /** Zero-allocation front-view outline edges at height v (writes edgeL / edgeR). */
-  edgesAtInPlace(v: number): void {
-    const p = this.profile!;
-    const t = Math.max(0, Math.min(p.L.length - 1, (v - p.v0) / p.step));
-    const i = Math.min(p.L.length - 2, Math.floor(t));
-    const f = t - i;
-    this.edgeL = p.L[i] + (p.L[i + 1] - p.L[i]) * f;
-    this.edgeR = p.R[i] + (p.R[i + 1] - p.R[i]) * f;
-  }
-
-  /** Front-view outline edges at height v. */
-  edgesAt(v: number): [number, number] {
-    this.edgesAtInPlace(v);
-    return [this.edgeL, this.edgeR];
-  }
-
-  prepare(m: RigManifest, span: number, yaw: number, pitch: number): void {
-    this.active = span > 0;
-    if (!this.active) return;
-    const [a, b] = m.eyeLCenter,
-      [d, e] = m.eyeRCenter;
-    this.cx = (a + d) / 2;
-    this.cy = (b + e) / 2;
-    this.size = span;
-    const angle = Math.atan2(b - e, a - d);
-    this.c = Math.cos(angle);
-    this.s = Math.sin(angle);
-    this.chin = m.faceTurn?.chinHeight ?? 1;
-    this.shape = { ...DEFAULT_FACE_TURN_SHAPE, ...m.faceTurn?.shape };
-    this.mouth = Math.max(
-      0.35,
-      ((m.mouthCenter[1] - this.cy) * this.c - (m.mouthCenter[0] - this.cx) * this.s) / span
-    );
-    this.eyeAngle = angle;
-    this.yaw = yaw;
-    this.pitch = pitch;
-    const lift = pitch * 0.295;
-    const turn = Math.min(1, Math.abs(yaw));
-    this.sinX = Math.sin(TURN_RAD) * Math.sign(yaw) * turn;
-    this.cosX = 1 - (1 - TURN_SQUEEZE) * turn;
-    this.sinY = Math.sin(lift);
-    this.cosY = Math.cos(lift);
-  }
-
-  private smooth(t: number): number {
-    t = Math.max(0, Math.min(1, t));
-    return t * t * (3 - 2 * t);
-  }
-
-  strandWeight(x: number, y: number): number {
-    return this.smooth(
-      ((-(x - this.cx) * this.s + (y - this.cy) * this.c) / this.size + 0.55) / 1.4
-    );
-  }
-
-  project(x: number, y: number, role: RigRole, feature: boolean): void {
-    if (!this.yaw && !this.pitch) {
-      this.x = x;
-      this.y = y;
-      return;
-    }
-    const u = ((x - this.cx) * this.c + (y - this.cy) * this.s) / this.size;
-    const v = (-(x - this.cx) * this.s + (y - this.cy) * this.c) / this.size;
-    this.offset(u, v, role, feature);
-    let du = this.du;
-    const dv = this.dv;
-    const p = this.profile;
-    // Blush is paint on the cheek: it narrows with the face instead of spilling past it.
-    const faceRole = role === Role.FACE_BASE || role === Role.FACE_EXTRA || role === Role.BLUSH;
-    if (p && this.yaw && (faceRole || role === Role.EAR)) {
-      // Rotation alone slides a front-view face sideways. Reshape its outline row by
-      // row into the turned silhouette and carry the interior along with each edge.
-      this.edgesAtInPlace(v);
-      const l0 = this.edgeL;
-      const r0 = this.edgeR;
-      const f = (v - p.top) / (p.bot - p.top);
-      const yaw = this.yaw,
-        w = p.width * Math.sign(yaw);
-      const near = turnShift(TURN_NEAR, yaw, this.pitch, f);
-      const far = turnShift(TURN_FAR, yaw, this.pitch, f);
-      // Targets are relative to the same pitch without the turn.
-      this.offsetLevel(l0, v, role);
-      let targetL = this.du + w * (yaw > 0 ? near : far) - this.pivotU;
-      this.offsetLevel(r0, v, role);
-      let targetR = this.du + w * (yaw > 0 ? far : near) - this.pivotU;
-      // A turn narrows a row but never folds it. At the chin tip the rows are a few
-      // pixels wide, less than the measured difference between their edge shifts.
-      const w0 = r0 - l0;
-      const fold = 0.35 * w0 - (w0 + targetR - targetL);
-      if (fold > 0) {
-        targetL -= fold / 2;
-        targetR += fold / 2;
-      }
-      this.offset(l0, v, role, false);
-      const cL = targetL - this.du;
-      this.offset(r0, v, role, false);
-      const cR = targetR - this.du;
-      // Wide rows: the edges reshape the silhouette while the middle of the face keeps
-      // its rotation. Narrow rows toward the chin move as one piece between their
-      // edges; otherwise the middle of the chin tip lags a few pixels behind both
-      // edges and the line art there pinches into a notch.
-      const t = (u - l0) / Math.max(1e-3, w0);
-      let corr = cL * (1 - this.smooth(t / 0.65)) + cR * this.smooth((t - 0.35) / 0.65);
-      const narrow = 1 - this.smooth((w0 / p.width - 0.25) / 0.45);
-      if (narrow > 0) {
-        const tu = (u - (l0 + r0) / 2) / Math.max(w0, 0.12 * p.width) + 0.5;
-        corr += (cL + (cR - cL) * this.smooth(tu) - corr) * narrow;
-      }
-      if (!faceRole) {
-        const outside = Math.max(l0 - u, u - r0, 0);
-        corr *= (1 - this.smooth(outside / 0.6)) * (1 - this.smooth((v - p.bot) / 0.5));
-      }
-      du += corr;
-    }
-    this.x = x + (du * this.c - dv * this.s) * this.size;
-    this.y = y + (du * this.s + dv * this.c) * this.size;
-  }
-
-  /** offset() for the same pitch with the head facing forward. */
-  private offsetLevel(u: number, v: number, role: RigRole): void {
-    const { sinX, cosX, yaw } = this;
-    this.sinX = 0;
-    this.cosX = 1;
-    this.yaw = 0;
-    this.offset(u, v, role, false);
-    this.sinX = sinX;
-    this.cosX = cosX;
-    this.yaw = yaw;
-  }
-
-  private offset(u: number, v: number, role: RigRole, feature: boolean): void {
-    const kind = hairKindOf(role);
-    if (kind) {
-      const anchored = !Number.isNaN(this.anchorU);
-      if (anchored) {
-        u = this.anchorU;
-        v = this.anchorV;
-      }
-      // Offsets are measured on the canvas; the neck has already carried the head. An anchored
-      // part stands on the edge of the crown: its band runs down the side of the head, so
-      // turning it with the middle of the crown would swing that band out past the fringe.
-      hairKeyformOffset(
-        HAIR_KEYFORMS[kind],
-        u,
-        v,
-        this.yaw,
-        this.pitch,
-        this.hair,
-        anchored && this.anchorLimb
-      );
-      this.du = this.hair.du - this.neckU;
-      this.dv = this.hair.dv - this.neckV;
-      if (role === Role.HAIR_BANGS && !anchored) {
-        // The fringe hangs in front of the eyes, so over them it travels further than they
-        // do; at the crown it stays with the skull (rigging spec §5.1-1). Over the far eye
-        // it already leads, so the extra goes to the near side only, which also widens
-        // there as the near side of a turned head should (§5.1-2) and keeps the far eye
-        // in view (§1-1).
-        const front = this.smooth((v + 1.15) / 1.05);
-        const nearSide = this.smooth((0.25 - u * Math.sign(this.yaw)) / 0.7);
-        // Past the middle of the near eye the strands lie over its lashes: there the
-        // see-through fringe keeps pace with the eye (spec §13), so the lead fades out.
-        const overLashes = this.smooth((Math.abs(u) - 0.4) / 0.3);
-        this.du += BANGS_LEAD_X * this.yaw * front * nearSide * (1 - overLashes);
-        this.dv += BANGS_LEAD_Y * this.pitch * front;
-      }
-      if (kind === 'side' && this.shape.sideHairNear) {
-        // Side hair hangs at the side of the head, so on a turn it keeps with the face's
-        // edge there instead of sliding across the near cheek.
-        const nearSide = this.smooth((-u * Math.sign(this.yaw) - 0.2) / 0.4);
-        this.du -= this.shape.sideHairNear * this.yaw * nearSide;
-      }
-      this.dv += this.foreheadDrop(v);
-      if (this.shape.pitchExtra) {
-        // The crown sits near the nod axis and barely moves; the fringe in front of the
-        // face swings with it. Hanging lengths below the jaw move rigidly with their root.
-        const front =
-          kind === 'bangs' || kind === 'headwear'
-            ? 0.6 * this.smooth((v + 1.6) / 1.2)
-            : kind === 'side'
-              ? 0.15
-              : -0.15;
-        this.dv += this.pitchTurn(Math.min(v, 0.6), front);
-      }
-      return;
-    }
-    const cap = 1 - this.smooth((v + 1.0) / 0.85);
-    const side = Math.min(1.24, Math.abs(u));
-    const rim = this.smooth((side - 0.56) / 0.53);
-    const jaw = this.smooth((v - 0.18) / 0.83);
-    const shell = 0.32 - 0.12 * side * side;
-    const temple = 0.28 + 0.06 * jaw;
-    const cheek = temple + (1 - rim) * (0.43 - 0.28 * jaw);
-    let z = temple;
-    let curvature = 0;
-    if (feature || role === Role.BLUSH) {
-      const lipsZ = isMouthRole(role);
-      z = 0.83 - 0.42 * side * side - 0.12 * jaw + (role === Role.NOSE ? 0.12 : lipsZ ? 0.07 : 0);
-      curvature = 1;
-    } else if (role === Role.FACE_BASE || role === Role.FACE_EXTRA) {
-      z = cheek;
-      curvature = 0.6;
-    } else if (role === Role.EAR) {
-      z = cheek;
-    } else {
-      z = 0.39;
-    }
-    z += (shell - z) * cap;
-    // Rotate around the skull, retaining volume at the silhouette.
-    const h = v + 0.34;
-    const dz = z * this.cosY + h * this.sinY * 0.24;
-    // Painted features foreshorten as a whole; only the face silhouette keeps its rim.
-    const flatten =
-      feature || role === Role.BLUSH ? 1 : 0.42 + 0.58 * curvature * (1 - rim) * (1 - cap);
-    let du = u * (this.cosX - 1) * flatten + dz * this.sinX + this.pivotU;
-    // Lean of the face's horizontal lines; positive lowers the side toward +u.
-    const S = this.shape;
-    const tilt =
-      -this.sinX *
-      (S.tiltLevel + S.tiltDown * Math.max(0, -this.sinY) - S.tiltUp * Math.max(0, this.sinY));
-    let dv = h * (this.cosY - 1) * 0.65 - z * this.sinY + tilt * u * 0.74;
-    // Correct the silhouette separately from the rotation of the visible features.
-    const up = Math.max(0, this.pitch),
-      down = Math.max(0, -this.pitch);
-    const depth = this.chin;
-    const lower = this.smooth((v / depth - 0.25) / 0.73);
-    const turn = this.yaw;
-    const cross = tilt * u;
-    // Looking up while turned, the jaw is seen from below as a shallow flat curve:
-    // the chin lifts instead of sliding down toward the turn.
-    const a = Math.min(1, Math.abs(turn));
-    const chinLift = depth * up * a * (1.6 - 0.6 * a) * lower;
-    if (feature || role === Role.BLUSH) {
-      const nose = role === Role.NOSE;
-      const lips = isMouthRole(role);
-      if (feature) {
-        const sway = sampleTable(
-          nose ? NOSE_SWAY : lips ? MOUTH_SWAY : EYE_SWAY,
-          (this.pitch + 1) / 2
-        );
-        du += dz * this.sinX * (sway - 1);
-      }
-      const center = lips ? this.mouth : nose ? this.mouth * 0.5 : 0;
-      // The eyes keep their opening looking up and narrow looking down, as the lids close
-      // over the eyeball; the rest of the face foreshortens both ways. Turned, the far eye
-      // narrows looking up and keeps more of its opening looking down than the near one.
-      const eye = isEyeRole(role);
-      const farEye = this.smooth((u * Math.sign(this.yaw) + 0.2) / 0.4);
-      const turned = Math.min(1, Math.abs(this.yaw));
-      const eyeOpen =
-        EYE_OPEN_UP * up +
-        EYE_OPEN_DOWN * down +
-        turned *
-          (farEye * (EYE_FAR_UP * up - EYE_FAR_DOWN * down) + (1 - farEye) * EYE_NEAR_DOWN * down);
-      const foreshorten = (v - center) * (eye ? eyeOpen : 0.11 * up * up + 0.095 * down * down);
-      // Preserve the contour of each eye; arc the entire eye line around the skull.
-      const arc = Math.min(1, side * side);
-      const rise = nose ? 0.16 : lips ? 0.145 : 0.125;
-      const fall = nose ? 0.23 : lips ? 0.2 : 0.225;
-      dv =
-        depth * ((fall - 0.066 * S.bow * arc) * down - (rise - 0.095 * S.bow * arc) * up) -
-        foreshorten +
-        cross -
-        0.07 * chinLift;
-      if (followsGaze(role)) {
-        dv += depth * (0.022 * down - 0.012 * up);
-      }
-      du += turn * (nose ? 0.058 : lips ? 0.04 : 0.01);
-      du -= u * (0.035 * up * up + 0.018 * down * down);
-      if (eye && S.farEye) {
-        // Anime keeps the far eye at about 0.7 of the near one: it widens about its own
-        // center instead of foreshortening with the skull.
-        // Looking up the far eye already keeps more of its width, looking down less.
-        du += (u - Math.sign(u) * 0.5) * S.farEye * turned * farEye * (1 - 0.57 * up + 0.15 * down);
-      }
-      if (eye && S.eyeArch) {
-        // Each eye wraps around the eyeball: looking up its lids arch into an n with the
-        // corners dropping, looking down they flatten toward a U.
-        const l = Math.max(-1.4, Math.min(1.4, (Math.abs(u) - 0.5) / 0.22));
-        dv += depth * S.eyeArch * (up - 0.5 * down) * l * l;
-      }
-      if (eye && S.eyeLidDown) {
-        // Looking down the upper lid comes down over the eyeball while the lower lid stays,
-        // so the eye reads half closed instead of a squashed copy of the front view.
-        const iris = followsGaze(role);
-        dv += iris ? depth * 0.07 * S.eyeLidDown * down : -(v - 0.16) * S.eyeLidDown * down;
-      }
-      if (lips && S.mouthDown) {
-        // Looking down the mouth closes on the nose while the chin keeps its volume.
-        dv -= S.mouthDown * down;
-      }
-      if (lips && S.mouthBow) {
-        // Looking up the mouth bows into an n with the other cross lines, down into a U.
-        const t = Math.min(1, (u * u) / 0.04);
-        dv += S.mouthBow * (up - down) * t;
-      }
-    } else if (role === Role.FACE_BASE || role === Role.FACE_EXTRA || role === Role.EAR) {
-      const cheekBand = this.smooth((v / depth + 0.26) / 0.7);
-      const contour = this.smooth((v / depth - 0.55) / 0.45);
-      const faceWeight =
-        (1 - cap) *
-        (1 - this.smooth((side - 1.06) / 0.34)) *
-        (1 - this.smooth((v / depth - 0.96) / 0.42));
-      // Looking up, the chin stays nearly put while the features rise, so the
-      // mouth-to-chin span opens.
-      const jawY =
-        depth * (down * (0.17 - 0.115 * lower) - up * (0.2 - 0.235 * lower)) * (1 - 0.8 * rim) +
-        (this.sinY > 0 ? cross * (1 - lower) : cross * (1 - 0.6 * lower)) -
-        0.09 * chinLift;
-      dv += faceWeight * (jawY - dv);
-      // Looking up shows the underside of the jaw: from the cheeks down, the face rounds
-      // out from a V into a U. Kept narrow there, it reads as a face looking down.
-      const eyeBand =
-        this.smooth((v / depth + 0.45) / 0.45) * (1 - this.smooth((v / depth - 0.3) / 0.4));
-      const underJaw = this.smooth((v / depth - 0.2) / 0.45);
-      du +=
-        faceWeight *
-        (u *
-          (0.085 * up * eyeBand +
-            0.145 * up * underJaw +
-            0.06 * up * contour -
-            0.035 * down * cheekBand) +
-          turn * (0.14 * contour - 0.038 * rim));
-      // Far side of a turned face: the cheek under the eye tucks in toward the
-      // cheekbone while the temple above it stays out, so the contour breaks.
-      const far = this.smooth((u * Math.sign(turn) - 0.45) / 0.5);
-      const under =
-        this.smooth((v / depth - 0.05) / 0.3) * (1 - this.smooth((v / depth - 0.62) / 0.3));
-      du -=
-        faceWeight *
-        turn *
-        far *
-        (0.075 * under - 0.03 * (1 - this.smooth((v / depth + 0.1) / 0.3)));
-    }
-    if (role === Role.EAR) {
-      // The ears sit behind the axis the head nods about: looking down they rise a little
-      // while the face drops, looking up they sink (rigging spec §5.2).
-      dv = depth * EAR_PITCH * (up - down) + cross * 0.74;
-    }
-    if (role === Role.FACE_BASE || role === Role.FACE_EXTRA) {
-      // The top of the forehead lies under the fringe: it goes where the fringe goes,
-      // so it never shows past the crown.
-      const under = this.smooth((-0.95 - v) / 0.65);
-      if (under > 0) {
-        hairKeyformOffset(HAIR_KEYFORMS.bangs, u, v, this.yaw, this.pitch, this.hair);
-        du += (this.hair.du - this.neckU - du) * under;
-        dv += (this.hair.dv - this.neckV - dv) * under;
-      }
-    }
-    if (this.shape.lowerDown && v > 0.1 && role !== Role.EAR) {
-      // Looking down the lower face foreshortens: the nose closes on the mouth, the chin shrinks.
-      dv -= this.shape.lowerDown * Math.max(0, -this.pitch) * (v - 0.1);
-    }
-    dv += this.foreheadDrop(v);
-    if (this.shape.pitchExtra) dv += this.pitchTurn(v, role === Role.EAR ? -0.1 : z);
-    this.du = du;
-    this.dv = dv;
-  }
-
-  /**
-   * Extra nod about an axis behind the face at ear height (faceTurn.shape.pitchExtra):
-   * points far in front of the axis (the face) travel much further than the crown.
-   */
-  private pitchTurn(v: number, z: number): number {
-    const e =
-      (this.pitch < 0
-        ? this.shape.pitchExtraDown || this.shape.pitchExtra
-        : this.shape.pitchExtra) * this.pitch;
-    return (v - 0.3) * (Math.cos(e) - 1) - (z + 0.3) * Math.sin(e);
-  }
-
-  /** Looking up, the forehead and crown sink toward the eye line (shape.foreheadUp). */
-  private foreheadDrop(v: number): number {
-    const k = this.shape.foreheadUp;
-    return k ? k * Math.max(0, this.pitch) * Math.max(0, -v - 0.4) : 0;
-  }
-}
-
-// Source-space centroids measured from the alpha overlap of face_base and body_inner.
+/** Depth of the curve of a shut lid, as a share of the eye's width. */
+const LID_SHUT_BOW = 0.1;
 
 const DEFAULT_RENDER_CONFIG: CharacterRenderConfig = {
   bangsShadow: { alpha: 0.2, offsetY: 11 },
@@ -963,7 +282,7 @@ interface UnifiedRigAnchors {
   headBase0Y: number;
   neckBase0X: number;
   neckBase0Y: number;
-  tailSpines: TailSpineSet;
+  tailSpines: ReturnType<typeof computeTailSpineSet>;
   hasSkirtBounds: boolean;
   skirtX: number;
   skirtY: number;
@@ -1084,6 +403,7 @@ interface LoadedPart {
   rootX: number; // Resolved canvas-pixel pivot X
   rootY: number; // Resolved canvas-pixel pivot Y
   texture: WebGLTexture;
+  sampling: CharacterRenderConfig['sampling'];
   vertexBuffer: WebGLBuffer;
   uvBuffer: WebGLBuffer;
   indexBuffer: WebGLBuffer;
@@ -1091,6 +411,7 @@ interface LoadedPart {
   vao: WebGLVertexArrayObject;
   wireVao: WebGLVertexArrayObject;
   indexCount: number;
+  paintedCount: number;
   /** Triangle vertex indices as drawn (grid cells or the custom mesh). */
   triangles: Uint16Array;
   wireIndexCount: number;
@@ -1105,6 +426,7 @@ interface LoadedPart {
    * Per vertex: rest distance to the mouth outline (canvas px, + inside) and the outline's
    * inward normal there, [d, nx, ny]; set when render.mouthLine keeps the line's width.
    */
+  drapeWeights: Float32Array | null;
   lineDist: Float32Array | null;
   /** render.backHairGlobe: per vertex, how much of the head turn the back hair takes (0 on its outline). */
   globeW: Float32Array | null;
@@ -1169,19 +491,20 @@ interface LayerSets {
   fringe: LoadedPart[];
   /** The open mouth: cavity and lips, without the tongue. */
   cavity: LoadedPart[];
-  /** Dedicated rounded/pout mouth layers (U/O vowels), if the rig provides any. */
   pout: LoadedPart[];
-  /** Primary face base part, used so FACE_EXTRA overlays track jawDrop & cheek puff. */
-  faceBase: LoadedPart | null;
   /** The tongue inside the mouth. */
   tongue: LoadedPart[];
   /** The tongue-out layer, in a rig that has one. */
   tongueOut: LoadedPart[];
   /** What casts render.backHairShadow on the back hair: the face, side locks and bangs. */
   backHairCasters: LoadedPart[];
+  /** Rigid headwear casts onto the crown after the fringe, before the band. */
+  brim: LoadedPart[];
+  crown: LoadedPart[];
   /** What the head's shadow falls on: the back hair's strands and the globe's base; and its last layer. */
   backHairUnder: LoadedPart[];
   backHairLast: LoadedPart | null;
+  backHairDome: LoadedPart | null;
   /** Strands that bend along their own line, parents first. */
   strands: Strand[];
 }
@@ -1193,18 +516,20 @@ const BACK_SHADOW_TAPS = [
 const BACK_SHADOW_CENTER = [0, 0, 1];
 /** The fringe's shadow on the skin: a soft cool violet. */
 const FRINGE_SHADOW_COLOR = [0.24, 0.19, 0.42] as const;
-/** The head's shadow on silver-grey back hair: a cool, nearly neutral grey. */
+
 const BACK_HAIR_SHADOW_COLOR = [0.3, 0.3, 0.36] as const;
 const NO_LAYERS: LayerSets = {
   fringe: [],
   cavity: [],
   pout: [],
-  faceBase: null,
   tongue: [],
   tongueOut: [],
   backHairCasters: [],
+  brim: [],
+  crown: [],
   backHairUnder: [],
   backHairLast: null,
+  backHairDome: null,
   strands: [],
 };
 
@@ -1213,269 +538,16 @@ const ownAlpha = (part: LoadedPart): number => (part.meta.visible ? part.meta.op
 /** Opacity as drawn this frame, after the parameters had their say; a hidden part counts as 0. */
 const liveAlpha = (part: LoadedPart): number => (part.meta.visible ? part.liveOpacity : 0);
 /** The fringe layer that, while shown, casts the forehead shadow by itself. */
-const isMainFringe = (part: LoadedPart): boolean => part.meta.id === 'hair_bangs';
-/**
- * With render.frontHairUnified, a fringe split into pieces (hair_bangs_L, ...) is still the main
- * fringe, piece by piece. Other rigs use such names for separate layers, so it is opt-in.
- */
-const isMainFringePiece = (part: LoadedPart): boolean =>
-  isMainFringe(part) || part.meta.id.startsWith('hair_bangs_');
+// A fringe split into strand groups (hair_bangs_L, ...) is still the main fringe, piece by piece.
+const isMainFringe = (part: LoadedPart): boolean =>
+  part.meta.id === 'hair_bangs' || part.meta.id.startsWith('hair_bangs_');
 
-/** What drawPartMesh draws: 0 the part, 1 its wireframe, 2 a stencil of it, 3 its shadow, 4 a clip mask, 5 a stand-in tongue. */
-type DrawMode = 0 | 1 | 2 | 3 | 4 | 5;
+/** What drawPartMesh draws: 0 the part, 1 its wireframe, 2 a stencil of it, 3 its shadow, 4 a clip mask, 5 a stand-in tongue,
+ * 6 the fringe coverage, 7 the joined fringe shadow, 8 the cavity, 9 its lip,
+ * 10 a cast silhouette, 11 a group shadow, 12 a single receiver. */
+type DrawMode = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12;
 
 const MAX_RIG_CACHE = 2;
-
-function smoothstep01(edge0: number, edge1: number, x: number): number {
-  const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0 || 1e-6)));
-  return t * t * (3 - 2 * t);
-}
-
-const VERT_SRC = `#version 300 es
-precision highp float;
-layout(location = 0) in vec2 a_pos;
-layout(location = 1) in vec2 a_uv;
-
-uniform vec2 u_canvasSize;
-uniform vec2 u_viewportSize;
-uniform float u_zoom;
-uniform vec2 u_pan;
-uniform vec2 u_offsetPx;
-
-out vec2 v_uv;
-out vec2 v_pos;
-
-void main() {
-  v_uv = a_uv;
-  v_pos = a_pos;
-  float modelAspect = u_canvasSize.x / u_canvasSize.y;
-  float viewAspect = u_viewportSize.x / u_viewportSize.y;
-
-  float scaleX = 1.0;
-  float scaleY = 1.0;
-  if (viewAspect > modelAspect) {
-    scaleX = modelAspect / viewAspect;
-  } else {
-    scaleY = viewAspect / modelAspect;
-  }
-
-  vec2 norm = ((a_pos + u_offsetPx) / u_canvasSize) * 2.0 - 1.0;
-  norm.y = -norm.y;
-
-  vec2 fitted = vec2(norm.x * scaleX, norm.y * scaleY) * u_zoom + u_pan;
-  gl_Position = vec4(fitted, 0.0, 1.0);
-}
-`;
-
-// Textures are uploaded with UNPACK_PREMULTIPLY_ALPHA_WEBGL = true so bilinear/mipmap
-// sampling across transparent (0,0,0,0) borders produces zero dark-fringe halos.
-const FRAG_SRC = `#version 300 es
-precision highp float;
-in vec2 v_uv;
-in vec2 v_pos;
-
-uniform sampler2D u_tex;
-uniform float u_opacity;
-uniform float u_alphaCutoff;
-uniform float u_ledGlow;
-uniform float u_cheekBlush;
-uniform float u_sparkleBoost;
-uniform vec2 u_headAngles;
-uniform vec3 u_faceAxis;
-uniform vec2 u_faceOrigin;
-uniform vec3 u_nose;     // projected nose tip (rig px), interocular span (rig px)
-uniform vec2 u_noseAxis; // cos/sin of the eye line after head roll
-uniform vec2 u_faceEdge[24]; // front face outline (left, right) per row, span units
-uniform vec3 u_faceRows;     // top, bottom row, 1 when the outline is known
-uniform vec2 u_vClip; // x: texture-v cut (texels with smaller v are not drawn; < -0.5 disables), y: soft half-width in v
-uniform int u_mode; // what to draw; see DrawMode
-uniform vec3 u_shadowCol; // cast-shadow colour for mode 3
-uniform sampler2D u_clipMask; // screen-sized coverage of the clipping part
-uniform int u_useClip;
-
-out vec4 outColor;
-
-void main() {
-  if (u_mode == 1) {
-    outColor = vec4(0.32, 0.78, 1.0, 0.44);
-    return;
-  }
-  if (u_mode == 5) {
-    // Stand-in tongue for a rig with no tongue-out layer: a capsule in the inner tongue's own
-    // colour, straight-sided above and round at the tip, fading in below the lip.
-    vec2 q = vec2((v_uv.x - 0.5) * 2.0, v_uv.y);
-    float halfWidth = mix(0.72, 0.60, smoothstep(0.18, 0.64, q.y));
-    float d = length(vec2(q.x / halfWidth, max(q.y - 0.54, 0.0) / 0.40));
-    float soft = max(fwidth(d), 0.03);
-    float cover = (1.0 - smoothstep(1.0 - soft, 1.0 + soft, d)) * smoothstep(0.18, 0.42, q.y) * u_opacity;
-    if (cover <= 0.002) discard;
-
-    // The colour: the tongue art averaged down its middle (level 0, safe after the discard).
-    vec4 sum = vec4(0.0);
-    for (int k = 0; k < 4; k++) {
-      vec4 t = textureLod(u_tex, vec2(0.5, 0.40 + 0.107 * float(k)), 0.0);
-      if (t.a > 0.2) sum += vec4(clamp(t.rgb / t.a, 0.0, 1.0) * t.a, t.a);
-    }
-    vec3 flesh = sum.a > 0.01 ? sum.rgb / sum.a : vec3(0.95, 0.58, 0.58);
-
-    // Darker under the lip and along the middle line, and toward the edge.
-    float underLip = 0.20 * (1.0 - smoothstep(0.20, 0.50, q.y));
-    float midLine = 0.10 * (1.0 - smoothstep(0.0, 0.14, abs(q.x))) * smoothstep(0.26, 0.42, q.y) * (1.0 - smoothstep(0.64, 0.80, q.y));
-    float edge = 0.72 * smoothstep(0.76, 0.96, d) * smoothstep(0.28, 0.44, q.y);
-    vec3 col = mix(flesh * (1.0 - underLip - midLine), flesh * vec3(0.54, 0.36, 0.40), edge);
-    outColor = vec4(col * cover, cover);
-    return;
-  }
-
-  vec4 c = texture(u_tex, v_uv);
-  if (u_vClip.x > -0.5) {
-    // Sliding mouth_tongue_out: hide what is still inside the mouth (premultiplied, so scale all).
-    c *= smoothstep(u_vClip.x - u_vClip.y, u_vClip.x + u_vClip.y, v_uv.y);
-  }
-  if (u_mode == 2) {
-    if (c.a < u_alphaCutoff) discard;
-    outColor = vec4(1.0);
-    return;
-  }
-  if (u_mode == 4) {
-    // Clip mask for the screen-sized clip texture: the same alpha threshold as the stencil
-    // mask, spread over one screen pixel so the clipped part ends on an anti-aliased edge.
-    float m = clamp((c.a - u_alphaCutoff) / max(fwidth(c.a), 1e-4) + 0.5, 0.0, 1.0);
-    outColor = vec4(m);
-    return;
-  }
-
-  if (c.a <= 0.002) discard;
-
-  // Dynamic anime bangs cast shadow (soft cool-violet skin tint)
-  if (u_mode == 3) {
-    float sa = c.a * u_opacity;
-    outColor = vec4(u_shadowCol * sa, sa);
-    return;
-  }
-
-  if (u_ledGlow > 0.001 || u_sparkleBoost > 0.001 || u_cheekBlush > 0.001) {
-    vec3 rgb = clamp(c.rgb / c.a, 0.0, 1.0);
-
-    // Cybernetic cat-ear cyan/neon-lime LED emissive glow
-    if (u_ledGlow > 0.001) {
-      float cyanMask = smoothstep(0.34, 0.85, rgb.b) * smoothstep(0.24, 0.75, rgb.g);
-      float limeMask = smoothstep(0.42, 0.85, rgb.g) * (1.0 - smoothstep(0.35, 0.75, rgb.r * 0.5));
-      rgb += vec3(0.08, 0.30, 0.45) * cyanMask * u_ledGlow * 0.7;
-      rgb += vec3(0.20, 0.46, 0.09) * limeMask * u_ledGlow * 0.7;
-      rgb = min(rgb, vec3(1.0));
-    }
-
-    // Glossy Eye Jelly, Iris Glow & LangCore Starry specular boost
-    if (u_sparkleBoost > 0.001) {
-      rgb = min(vec3(1.0), rgb * (1.0 + u_sparkleBoost * 0.32));
-    }
-
-    // Dynamic rosy cheek blush on earless face_base
-    if (u_cheekBlush > 0.001) {
-      vec2 leftCheek = vec2(0.23, 0.69);
-      vec2 rightCheek = vec2(0.77, 0.69);
-      float dL = length((v_uv - leftCheek) * vec2(1.0, 1.55));
-      float dR = length((v_uv - rightCheek) * vec2(1.0, 1.55));
-      float blush = (smoothstep(0.24, 0.02, dL) + smoothstep(0.24, 0.02, dR)) * u_cheekBlush * 0.38;
-      rgb = mix(rgb, vec3(1.0, 0.44, 0.54), clamp(blush, 0.0, 0.48));
-    }
-
-    c.rgb = rgb * c.a;
-  }
-
-  if (u_headAngles.x != 0.0 || u_headAngles.y != 0.0) {
-    // Face-local coordinates follow the painted eye line rather than screen space.
-    vec2 r = v_uv * u_faceAxis.xy + u_faceOrigin;
-    float ct = cos(u_faceAxis.z), st = sin(u_faceAxis.z);
-    vec2 f = vec2(ct*r.x+st*r.y, -st*r.x+ct*r.y);
-    float up = max(0.0,u_headAngles.y);
-    float down = max(0.0,-u_headAngles.y);
-    float side = smoothstep(0.33,1.04,abs(f.x));
-    float shade = down*(0.038*smoothstep(0.10,0.74,f.y)+0.045*side);
-    c.rgb *= vec3(1.0)-vec3(0.62,1.0,0.88)*shade;
-    if (u_faceRows.z > 0.0 && u_headAngles.x != 0.0) {
-      // Near side of a turned head: a pale side plane.
-      float h = clamp((f.y-u_faceRows.x)/(u_faceRows.y-u_faceRows.x), 0.0, 1.0);
-      float t = h*23.0;
-      int i0 = int(floor(t));
-      int i1 = min(i0+1, 23);
-      vec2 e = mix(u_faceEdge[i0], u_faceEdge[i1], t-float(i0));
-      float s = (f.x-e.x)/max(1e-3, e.y-e.x);
-      float sn = u_headAngles.x > 0.0 ? s : 1.0-s;
-      float k = smoothstep(0.05, 0.85, abs(u_headAngles.x));
-      float plane = (1.0-smoothstep(0.10, 0.36, sn))*smoothstep(0.08, 0.30, h)*k;
-      // The painted blush already warms the lower cheek; keep the plane itself pale.
-      plane *= 1.0-0.6*smoothstep(0.55, 0.75, h);
-      c.rgb *= vec3(1.0) - vec3(0.0, 0.028, 0.03)*plane;
-    } else if (u_faceRows.z <= 0.0) {
-      c.rgb *= vec3(1.0)-vec3(0.62,1.0,0.88)*smoothstep(0.18,0.92,-f.x*u_headAngles.x)*0.105;
-    }
-    if (u_nose.z > 0.0 && abs(u_headAngles.x) > 0.02) {
-      // Nose in profile: a fold that points toward the turn, with the bridge
-      // fading upward and the side plane shaded behind it.
-      vec2 d = v_pos - u_nose.xy;
-      vec2 q = vec2(u_noseAxis.x*d.x + u_noseAxis.y*d.y,
-                   -u_noseAxis.y*d.x + u_noseAxis.x*d.y) / u_nose.z;
-      float yaw = u_headAngles.x;
-      float k = smoothstep(0.08, 0.75, abs(yaw));
-      q.x *= sign(yaw);
-      vec2 B = vec2(-0.05*k, -0.16);
-      vec2 C = vec2(-0.035*k, 0.062);
-      // Drawn like the painting around it: about one art pixel wide with a soft edge of its
-      // own (an art pixel is ~0.01 span), not a crisp one-screen-pixel vector line.
-      float aa = max(fwidth(q.x), fwidth(q.y));
-      float soft = max(0.007, aa);
-      float tU = clamp(dot(q,B)/dot(B,B), 0.0, 1.0);
-      float tL = clamp(dot(q,C)/dot(C,C), 0.0, 1.0);
-      float lineU = (1.0-smoothstep(0.002, 0.004+1.6*soft, length(q-B*tU)))
-        * (1.0-tU)*(1.0-tU) * 0.22;
-      float wL = 0.0045*(1.2-0.6*tL);
-      float lineL = (1.0-smoothstep(wL-0.002, wL+soft, length(q-C*tL))) * (1.0-0.5*tL);
-      float line = max(lineU, lineL) * k;
-      float edge = q.y < 0.0 ? B.x*(q.y/B.y) : C.x*(q.y/C.y);
-      float behind = edge - q.x;
-      float plane = smoothstep(0.0, 0.015, behind) * (1.0-smoothstep(0.02, 0.10, behind))
-        * smoothstep(-0.18, -0.06, q.y) * (1.0-smoothstep(0.04, 0.09, q.y)) * k;
-      c.rgb *= vec3(1.0) - vec3(0.30, 0.70, 0.62)*plane*0.14;
-      // The warm brown of the painted mouth line, not a saturated red.
-      c.rgb = mix(c.rgb, c.rgb*vec3(0.80, 0.62, 0.58), line*0.75);
-    }
-  }
-  outColor = vec4(c.rgb * u_opacity, c.a * u_opacity);
-  if (u_useClip == 1) outColor *= texelFetch(u_clipMask, ivec2(gl_FragCoord.xy), 0).a;
-  else if (u_useClip == 2) outColor *= 1.0 - texelFetch(u_clipMask, ivec2(gl_FragCoord.xy), 0).a;
-}
-`;
-
-function compileShader(gl: WebGL2RenderingContext, type: number, src: string): WebGLShader {
-  const sh = gl.createShader(type);
-  if (!sh) throw new Error('Failed to create shader');
-  gl.shaderSource(sh, src);
-  gl.compileShader(sh);
-  if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
-    const log = gl.getShaderInfoLog(sh);
-    gl.deleteShader(sh);
-    throw new Error(`Shader compile error: ${log}`);
-  }
-  return sh;
-}
-
-function createProgram(gl: WebGL2RenderingContext): WebGLProgram {
-  const vs = compileShader(gl, gl.VERTEX_SHADER, VERT_SRC);
-  const fs = compileShader(gl, gl.FRAGMENT_SHADER, FRAG_SRC);
-  const prog = gl.createProgram();
-  if (!prog) throw new Error('Failed to create program');
-  gl.attachShader(prog, vs);
-  gl.attachShader(prog, fs);
-  gl.linkProgram(prog);
-  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
-    throw new Error(`Program link error: ${gl.getProgramInfoLog(prog)}`);
-  }
-  gl.deleteShader(vs);
-  gl.deleteShader(fs);
-  return prog;
-}
 
 function loadImage(url: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
@@ -1591,9 +663,7 @@ function refineAxisBreaks(
 function computeUnifiedAnchors(
   manifest: RigManifest,
   parts: LoadedPart[],
-  partMap: Map<string, LoadedPart>,
-  /** render.frontHairUnified: front hair pieces count as one layer. */
-  unified: boolean
+  partMap: Map<string, LoadedPart>
 ): UnifiedRigAnchors {
   const W = manifest.canvasWidth;
   const H = manifest.canvasHeight;
@@ -1609,15 +679,14 @@ function computeUnifiedAnchors(
   const sideHairL = partMap.get('hair_side_L');
   const sideHairR = partMap.get('hair_side_R');
   // A layer split into pieces (hair_bangs_L, hair_side_L_lower, ...) keeps the whole layer's
-  // extent, so heights and widths measured along it do not change with the split. Only with
-  // frontHairUnified: elsewhere such names are layers of their own.
+  // extent, so heights and widths measured along it do not change with the split.
   const extentOf = (id: string): { x: number; y: number; w: number; h: number } | null => {
     let x0 = Infinity,
       y0 = Infinity,
       x1 = -Infinity,
       y1 = -Infinity;
     for (const [pid, p] of partMap) {
-      if (pid !== id && !(unified && pid.startsWith(id + '_'))) continue;
+      if (pid !== id && !pid.startsWith(id + '_')) continue;
       const b = p.meta.bounds;
       x0 = Math.min(x0, b.x);
       y0 = Math.min(y0, b.y);
@@ -1659,11 +728,7 @@ function computeUnifiedAnchors(
     neckBase0X,
     neckBase0Y,
     tailSpines,
-    hasSkirtBounds: skirt.hasSkirtBounds,
-    skirtX: skirt.skirtX,
-    skirtY: skirt.skirtY,
-    skirtW: skirt.skirtW,
-    skirtH: skirt.skirtH,
+    ...skirt,
     hairRoots: hairRootBand(
       bangsExt ?? undefined,
       backHairCore?.meta.bounds,
@@ -1741,6 +806,9 @@ export interface Live2DWebGLRendererOptions extends LoadRigOptions {
 }
 
 export class Live2DWebGLRenderer {
+  private readonly defaultAssets: LoadRigOptions;
+  private readonly loaderIds = new WeakMap<NonNullable<LoadRigOptions['loadImage']>, number>();
+  private nextLoaderId = 1;
   private canvas: HTMLCanvasElement;
   private gl: WebGL2RenderingContext;
   private program: WebGLProgram;
@@ -1754,6 +822,7 @@ export class Live2DWebGLRenderer {
   private readonly fringeFrame = new FringeFrame();
   private readonly tongue = new TongueFrame();
   private readonly fine = new MouthDetail();
+  private readonly lips = new LipSeam();
   private lashThroughParts: LoadedPart[] = [];
   private browParts: LoadedPart[] = [];
   private head9AxisDeformers: LoadedHead9AxisDeformer[] = [];
@@ -1792,7 +861,7 @@ export class Live2DWebGLRenderer {
   private hitPixel = new Uint8Array(4);
 
   // Hoisted frame-constant kinematics (computed ONCE per frame — zero closures!)
-  // Only rigs with a faceTurn block use this shoulder model.
+  // Shoulder model for rigs with a supported torso layout.
   private neckJoin?: readonly [number, number];
   private readonly skull = new SkullSurface();
   private skullRole = Role.FACE_BASE as RigRole;
@@ -1867,6 +936,9 @@ export class Live2DWebGLRenderer {
   private fSmileClosedL = 0;
   private fSmileClosedR = 0;
   private fLashBend = false;
+  private layout = rigLayout([], DEFAULT_RENDER_CONFIG);
+  private readonly lidL = new LidProjection();
+  private readonly lidR = new LidProjection();
   private fMouthLine = false;
   private fPoutBlend = 0;
   private fOpenAlpha = 0;
@@ -1912,14 +984,31 @@ export class Live2DWebGLRenderer {
   private noseRest: { manifest: RigManifest; x: number; y: number } | null = null;
   private facePass = false;
   private uMode: WebGLUniformLocation | null = null;
+  private castTransform = new Float32Array(4);
+  private uCastStep: WebGLUniformLocation | null = null;
+  private uCastRamp: WebGLUniformLocation | null = null;
+  private uCast: WebGLUniformLocation | null = null;
   private uShadowCol: WebGLUniformLocation | null = null;
+  private readonly hairMaterial = new HairMaterial();
+  private readonly bodice = new Bodice();
+  private readonly skirtSurface = new SkirtSurface();
+  private cullEmpty = false;
+  private readonly sampling = new TextureSampler();
+  private readonly cordMaterial = new CordMaterial();
+  private readonly headwear = new Headwear();
+  private readonly napePivot = new Float32Array(2);
+  private napeActive = false;
+  private uLidShade: WebGLUniformLocation | null = null;
+  private lidShade = 0;
+  private uLashFold: WebGLUniformLocation | null = null;
+  private lashFoldActive = false;
   private uVClip: WebGLUniformLocation | null = null;
   private cachedVClipX = NaN;
   private cachedVClipY = NaN;
   private vClipScratch = new Float32Array(2);
   private uClipMask: WebGLUniformLocation | null = null;
   private uUseClip: WebGLUniformLocation | null = null;
-  // Screen-sized coverage of the part that clips the next draw (see drawClipMask).
+  // Screen-sized coverage of the part that clips the next draw (see beginMask).
   private clipFbo: WebGLFramebuffer | null = null;
   private clipTex: WebGLTexture | null = null;
   private clipW = 0;
@@ -1993,14 +1082,10 @@ export class Live2DWebGLRenderer {
     this.onContextRestoredCallback?.();
   };
 
-  private readonly defaultResolveAssetUrl?: (src: string, part: Live2DPartMeta) => string;
-  private readonly defaultLoadImage?: (url: string) => Promise<HTMLImageElement>;
-
   constructor(canvas: HTMLCanvasElement, options?: Live2DWebGLRendererOptions) {
+    this.defaultAssets = options ?? {};
     this.canvas = canvas;
     this.onContextRestoredCallback = options?.onContextRestored ?? null;
-    this.defaultResolveAssetUrl = options?.resolveAssetUrl;
-    this.defaultLoadImage = options?.loadImage;
     const gl = canvas.getContext('webgl2', {
       alpha: true,
       antialias: true,
@@ -2045,9 +1130,20 @@ export class Live2DWebGLRenderer {
     this.uFaceRows = gl.getUniformLocation(this.program, 'u_faceRows');
     this.uFaceAxis = gl.getUniformLocation(this.program, 'u_faceAxis');
     this.uMode = gl.getUniformLocation(this.program, 'u_mode');
+    this.uCastStep = gl.getUniformLocation(this.program, 'u_castStep');
+    this.uCastRamp = gl.getUniformLocation(this.program, 'u_castRamp');
+    this.uCast = gl.getUniformLocation(this.program, 'u_cast');
     this.uShadowCol = gl.getUniformLocation(this.program, 'u_shadowCol');
     gl.useProgram(this.program);
     gl.uniform3f(this.uShadowCol, ...FRINGE_SHADOW_COLOR);
+    this.hairMaterial.bind(gl, this.program);
+    this.cordMaterial.bind(gl, this.program);
+    this.sampling.bind(gl, this.program);
+    this.lips.bind(gl, this.program);
+    this.uLidShade = gl.getUniformLocation(this.program, 'u_lidShade');
+    this.lidShade = 0;
+    this.uLashFold = gl.getUniformLocation(this.program, 'u_lashFold');
+    this.lashFoldActive = false;
     this.uVClip = gl.getUniformLocation(this.program, 'u_vClip');
     this.uClipMask = gl.getUniformLocation(this.program, 'u_clipMask');
     this.uUseClip = gl.getUniformLocation(this.program, 'u_useClip');
@@ -2084,8 +1180,12 @@ export class Live2DWebGLRenderer {
     this.cachedPanY = NaN;
   }
 
-  private getRigCacheKey(manifest: RigManifest): string {
-    return `${manifest.packId}::${manifest.contentHash}`;
+  private getRigCacheKey(
+    manifest: RigManifest,
+    config: CharacterRenderConfig = DEFAULT_RENDER_CONFIG
+  ): string {
+    // Material and mesh options can be edited without a change in the rig JSON.
+    return `${manifest.packId}::${manifest.contentHash}::${JSON.stringify(config)}`;
   }
 
   private releaseParts(parts: LoadedPart[]): void {
@@ -2131,20 +1231,8 @@ export class Live2DWebGLRenderer {
     this.head9AxisDeformers = entry.head9AxisDeformers;
     this.head9AxisStates = entry.head9AxisDeformers.map((d) => d.state);
     this.anchors = entry.anchors;
-    if (this.anchors) {
-      this.anchors.tailSpines = computeTailSpineSet(
-        this.parts,
-        this.partMap,
-        incomingManifest.canvasWidth,
-        incomingManifest.canvasHeight
-      );
-      const skirt = computeUnifiedSkirtBounds(this.parts, this.partMap);
-      this.anchors.hasSkirtBounds = skirt.hasSkirtBounds;
-      this.anchors.skirtX = skirt.skirtX;
-      this.anchors.skirtY = skirt.skirtY;
-      this.anchors.skirtW = skirt.skirtW;
-      this.anchors.skirtH = skirt.skirtH;
-    }
+    this.layout = rigLayout(this.parts, this.renderConfig);
+    this.refreshClothAnchors();
     this.hasVisibleAnimatedProp = entry.parts.some(
       (p) => p.meta.visible && (p.role === Role.PROP_FLOAT || p.role === Role.PROP_HAND)
     );
@@ -2179,7 +1267,17 @@ export class Live2DWebGLRenderer {
     if (this.contextLost || this.disposed || signal?.aborted) return;
     const gl = this.gl;
     const version = ++this.loadVersion;
-    const cacheKey = this.getRigCacheKey(manifest);
+    const resolve = loadOptions?.resolveAssetUrl ?? this.defaultAssets?.resolveAssetUrl;
+    const loader = loadOptions?.loadImage ?? this.defaultAssets?.loadImage;
+    let cacheKey = this.getRigCacheKey(manifest, renderConfig);
+    // Asset redirects can change independently of the pose data (e.g. reopening an offline copy).
+    const sources =
+      resolve && new Map(manifest.parts.map((part) => [part, resolve(part.src, part)]));
+    if (sources) cacheKey += '::' + JSON.stringify([...sources.values()]);
+    if (loader) {
+      if (!this.loaderIds.has(loader)) this.loaderIds.set(loader, this.nextLoaderId++);
+      cacheKey += '::loader:' + this.loaderIds.get(loader);
+    }
 
     // 0ms zero-latency hot-swap when switching back to a recently cached character
     const cachedIdx = this.rigCache.findIndex((c) => c.key === cacheKey);
@@ -2192,10 +1290,9 @@ export class Live2DWebGLRenderer {
     }
 
     const sorted = [...manifest.parts].sort((a, b) => a.zIndex - b.zIndex);
-    const resolveAssetUrl = loadOptions?.resolveAssetUrl ?? this.defaultResolveAssetUrl;
-    const imageLoader = loadOptions?.loadImage ?? this.defaultLoadImage ?? loadImage;
+    const readImage = loader ?? loadImage;
     const images = await Promise.all(
-      sorted.map((p) => imageLoader(resolveAssetUrl ? resolveAssetUrl(p.src, p) : p.src))
+      sorted.map((part) => readImage(sources?.get(part) ?? part.src))
     );
     // A newer selection can still be fetching its manifest. In that window
     // loadVersion alone cannot tell that this image batch was cancelled.
@@ -2233,10 +1330,19 @@ export class Live2DWebGLRenderer {
       for (let i = 0; i < sorted.length; i++) {
         const meta = sorted[i];
         const img = images[i];
+        let alphaCache: AlphaMap | null | undefined;
+        const alphaMap = () =>
+          alphaCache === undefined ? (alphaCache = readAlpha(img)) : alphaCache;
 
         const resolved = resolveRole(meta);
         // The turned face outline is reshaped per row; give the face enough rows for the jaw.
-        const faceMesh = resolved.role === Role.FACE_BASE && manifest.faceTurn ? 28 : 0;
+        // A faired outline needs them closer, or the straight sides of the cells show in it.
+        const faceMesh =
+          resolved.role === Role.FACE_BASE && manifest.faceTurn
+            ? manifest.faceTurn.fairOutline
+              ? 56
+              : 28
+            : 0;
         // A mouth outline that keeps its width needs a vertex every pixel across the line.
         const lineMesh =
           renderConfig.mouthLine === true &&
@@ -2259,6 +1365,16 @@ export class Live2DWebGLRenderer {
         const bustMode = classifyBustMode(resolved.role, meta, manifest.bust);
         let uBreaks: number[] | null = null;
         let vBreaks: number[] | null = null;
+        const drape =
+          renderConfig.backHairGlobe?.drapeDepth && resolved.role === Role.BACK_HAIR_WARP;
+        if (drape && meta.globeLayer === 'base' && !meta.mesh && !meta.grip) {
+          const alpha = alphaMap();
+          if (alpha) {
+            const focus = paintedGrid(alpha, baseCols, baseRows);
+            uBreaks = focus.u;
+            vBreaks = focus.v;
+          }
+        }
         if (bustMode === BustMode.SOFT && manifest.bust) {
           // Local mesh refinement: the authored grid is too coarse for a ~50px soft-body bulge,
           // so densify only the cells inside the chest band (~5 cells per radius).
@@ -2282,6 +1398,92 @@ export class Live2DWebGLRenderer {
           );
           const extra = meta.grip ? 2 : 0;
           if ((ub.length + extra) * (vb.length + extra) <= 65535) {
+            uBreaks = ub;
+            vBreaks = vb;
+          }
+        }
+        if (
+          resolved.role === Role.FACE_BASE &&
+          manifest.faceTurn?.fairOutline &&
+          !meta.mesh &&
+          !meta.grip
+        ) {
+          // The chin swings within its last few rows, so they lie closer still.
+          const { y, h } = meta.bounds;
+          vBreaks = refineAxisBreaks(
+            Array.from({ length: baseRows + 1 }, (_, i) => i / baseRows),
+            y,
+            h,
+            y + 0.84 * h,
+            y + h,
+            h / 160
+          );
+        }
+        const headwear = renderConfig.headSolid?.headwear;
+        const cap = headwear?.shape,
+          seam = headwear?.join;
+        if (
+          cap &&
+          seam &&
+          !meta.mesh &&
+          !meta.grip &&
+          (meta.id === cap.part || meta.id === seam.part)
+        ) {
+          // The artwork is padded around both ends of the band. Keep the fine
+          // rows on its narrow join, even with different source resolutions.
+          const alpha = alphaMap();
+          const focus = alpha && paintedGrid(alpha, baseCols, baseRows);
+          const [sx, sy] = seam.at;
+          const { x, y, w, h } = meta.bounds;
+          const hat = meta.id === cap.part;
+          const reach = seam.reach;
+          const ub = focus?.u ?? Array.from({ length: baseCols + 1 }, (_, i) => i / baseCols);
+          const vb = focus?.v ?? Array.from({ length: baseRows + 1 }, (_, i) => i / baseRows);
+          const u = hat
+            ? refineAxisBreaks(
+                ub,
+                x,
+                w,
+                sx - 0.22 * reach,
+                sx + 0.44 * reach,
+                Math.max(w / baseCols / 4, 0.055 * reach)
+              )
+            : ub;
+          const v = refineAxisBreaks(
+            vb,
+            y,
+            h,
+            sy - 0.11 * reach,
+            sy + (hat ? 0.44 : 1) * reach,
+            Math.max(h / baseRows / 4, (hat ? 0.055 : 0.042) * reach)
+          );
+          if (u.length * v.length <= 65535) {
+            uBreaks = u;
+            vBreaks = v;
+          }
+        }
+        const fittings = renderConfig.bodice;
+        if (fittings && resolved.role === Role.BODY_INNER && !meta.mesh && !meta.grip) {
+          const { x, y, w, h } = meta.bounds;
+          const range = fittings.buckle[1] - fittings.neck[1];
+          const cx = fittings.neck[0];
+          const ub = buildAxisBreaks(
+            x,
+            w,
+            baseCols,
+            cx - 1.32 * range,
+            cx + 1.32 * range,
+            Math.max(w / baseCols / 6, range / 14)
+          );
+          const vb = buildAxisBreaks(
+            y,
+            h,
+            baseRows,
+            fittings.neck[1] - 0.9 * range,
+            fittings.buckle[1] + range,
+            Math.max(h / baseRows / 6, range / 14)
+          );
+          if (ub.length * vb.length <= 60000) {
             uBreaks = ub;
             vBreaks = vb;
           }
@@ -2330,6 +1532,8 @@ export class Live2DWebGLRenderer {
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+        const sampling = samplingForGroup(renderConfig.sampling, meta.group);
+        this.sampling.upload(gl, sampling);
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
         gl.generateMipmap(gl.TEXTURE_2D);
 
@@ -2428,7 +1632,25 @@ export class Live2DWebGLRenderer {
 
         const indexBuffer = gl.createBuffer()!;
         gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, indexBuffer);
-        gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.STATIC_DRAW);
+        const alpha =
+          sampling &&
+          !customMesh &&
+          meta.bounds.w * meta.bounds.h >= 13000 &&
+          meta.id !== renderConfig.cordBridge?.part &&
+          meta.id !== renderConfig.lipSeam?.lip &&
+          meta.id !== renderConfig.lipSeam?.cavity
+            ? alphaMap()
+            : null;
+        const subset = alpha && paintedCells(alpha, meta.bounds, uvs, indices);
+        if (subset) {
+          gl.bufferData(
+            gl.ELEMENT_ARRAY_BUFFER,
+            indices.byteLength + subset.byteLength,
+            gl.STATIC_DRAW
+          );
+          gl.bufferSubData(gl.ELEMENT_ARRAY_BUFFER, 0, indices);
+          gl.bufferSubData(gl.ELEMENT_ARRAY_BUFFER, indices.byteLength, subset);
+        } else gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.STATIC_DRAW);
 
         const wireIndexBuffer = gl.createBuffer()!;
         gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, wireIndexBuffer);
@@ -2465,7 +1687,7 @@ export class Live2DWebGLRenderer {
         );
         if (manifest.armSwing?.keepInFrame && resolved.role === Role.ARM_LIMB) {
           // Edge pixels of the arm art (canvas px), for the keep-in-frame swing limit.
-          const al = readAlpha(img);
+          const al = alphaMap();
           if (al) {
             const pts = resolved.side >= 0 ? armArtL : armArtR;
             const at = (x: number, y: number) =>
@@ -2525,6 +1747,7 @@ export class Live2DWebGLRenderer {
           rootX,
           rootY,
           texture: tex,
+          sampling,
           vertexBuffer,
           uvBuffer,
           indexBuffer,
@@ -2532,6 +1755,7 @@ export class Live2DWebGLRenderer {
           vao,
           wireVao,
           indexCount: indices.length,
+          paintedCount: subset?.length ?? indices.length,
           triangles: indices,
           wireIndexCount: wireIndices.length,
           basePositions,
@@ -2543,9 +1767,13 @@ export class Live2DWebGLRenderer {
             (renderConfig.lashBend === true && resolved.role === Role.EYE_SCLERA) ||
             (resolved.role === Role.BODY_INNER && (manifest.faceTurn?.shape?.neckHang ?? 0) > 0) ||
             (lineMesh && (meta.id === 'mouth_cavity' || resolved.role === Role.MOUTH_POUT)) ||
-            (renderConfig.backHairGlobe !== undefined && resolved.role === Role.BACK_HAIR_WARP)
-              ? readAlpha(img)
+            (renderConfig.backHairGlobe !== undefined &&
+              resolved.role === Role.BACK_HAIR_WARP &&
+              !meta.globeLayer &&
+              !(drape && meta.strand))
+              ? alphaMap()
               : null,
+          drapeWeights: fittings && meta.drape ? bindDrape(meta.drape, uvs) : null,
           lineDist: null,
           globeW: null,
           strand: null,
@@ -2632,11 +1860,20 @@ export class Live2DWebGLRenderer {
         p.role === Role.EYE_LASHES_UPPER || p.role === Role.EYE_CREASE || p.role === Role.EYE_CLOSED
     );
     const browParts = newParts.filter((p) => p.role === Role.BROW);
+    const hatShape = renderConfig.headSolid?.headwear?.shape;
     const layers: LayerSets = {
+      brim: hatShape?.contact ? newParts.filter((p) => p.meta.id === hatShape.part) : [],
+      crown: hatShape?.contact
+        ? newParts.filter(
+            (p) =>
+              p.role === Role.FACE_BASE ||
+              p.role === Role.HAIR_BANGS ||
+              (p.role === Role.HAIR_SIDE && p.meta.group === 'hair')
+          )
+        : [],
       fringe: newParts.filter((p) => p.role === Role.HAIR_BANGS),
-      cavity: newParts.filter((p) => p.role === Role.MOUTH_CAVITY && !p.cavityTongue),
       pout: newParts.filter((p) => p.role === Role.MOUTH_POUT),
-      faceBase: newParts.find((p) => p.role === Role.FACE_BASE) ?? null,
+      cavity: newParts.filter((p) => p.role === Role.MOUTH_CAVITY && !p.cavityTongue),
       tongue: newParts.filter((p) => p.role === Role.MOUTH_TONGUE || p.cavityTongue),
       tongueOut: newParts.filter((p) => p.role === Role.MOUTH_TONGUE_OUT),
       backHairCasters: newParts.filter(
@@ -2649,6 +1886,7 @@ export class Live2DWebGLRenderer {
           p.meta.globeLayer !== 'line'
       ),
       backHairLast: newParts.filter((p) => p.role === Role.BACK_HAIR_WARP).pop() ?? null,
+      backHairDome: newParts.find((p) => p.meta.globeLayer === 'behind') ?? null,
       strands: [],
     };
     const strandMap = buildStrands(
@@ -2659,18 +1897,11 @@ export class Live2DWebGLRenderer {
       const strand = strandMap.get(p.meta.id);
       if (!strand) continue;
       p.strand = strand;
-      p.strandAt = new Float32Array(p.basePositions.length / 2);
-      for (let k = 0; k < p.strandAt.length; k++)
-        p.strandAt[k] = strand.locate(p.basePositions[2 * k], p.basePositions[2 * k + 1]);
+      this.bindStrand(p, manifest, renderConfig);
     }
     const hasIndependentPupilsL = newParts.some((p) => p.role === Role.EYE_PUPIL && p.sideSign > 0);
     const hasIndependentPupilsR = newParts.some((p) => p.role === Role.EYE_PUPIL && p.sideSign < 0);
-    const anchors = computeUnifiedAnchors(
-      manifest,
-      newParts,
-      newPartMap,
-      renderConfig.frontHairUnified === true
-    );
+    const anchors = computeUnifiedAnchors(manifest, newParts, newPartMap);
     const glues = (manifest.glue ?? [])
       .map((g) => buildGlue(g, newPartMap))
       .filter((g): g is LiveGlue => g !== null);
@@ -2745,6 +1976,22 @@ export class Live2DWebGLRenderer {
     return part ? (part.meta.visible ? part.liveOpacity : 0) : null;
   }
 
+  private bindStrand(p: LoadedPart, manifest: RigManifest, config: CharacterRenderConfig): void {
+    const strand = p.strand;
+    if (!strand) return;
+    const at = new Float32Array(p.basePositions.length / 2);
+    for (let k = 0; k < at.length; k++)
+      at[k] = strand.locate(p.basePositions[2 * k], p.basePositions[2 * k + 1]);
+    p.strandAt = at;
+    if (config.backHairGlobe?.drapeDepth && manifest.faceTurn && config.headSolid) {
+      const span = Math.hypot(
+        manifest.eyeLCenter[0] - manifest.eyeRCenter[0],
+        manifest.eyeLCenter[1] - manifest.eyeRCenter[1]
+      );
+      if (span > 0) strand.bindGrid(p.basePositions, at, p.grid.cols, p.grid.rows, span);
+    }
+  }
+
   public updatePartGeometry(
     partId: string,
     bounds: PartRect,
@@ -2763,6 +2010,7 @@ export class Live2DWebGLRenderer {
       base[i] = bounds.x + uvs[i] * bounds.w;
       base[i + 1] = bounds.y + uvs[i + 1] * bounds.h;
     }
+    if (part.strand && this.manifest) this.bindStrand(part, this.manifest, this.renderConfig);
     sampleVertexBlends(part);
     for (const g of this.glues) {
       if (g.a === part || g.b === part)
@@ -2782,7 +2030,20 @@ export class Live2DWebGLRenderer {
     return true;
   }
 
+  /** Visibility changes the shared frame for layered cloth and split tails. */
+  private refreshClothAnchors(): void {
+    if (!this.anchors || !this.manifest) return;
+    this.anchors.tailSpines = computeTailSpineSet(
+      this.parts,
+      this.partMap,
+      this.manifest.canvasWidth,
+      this.manifest.canvasHeight
+    );
+    Object.assign(this.anchors, computeUnifiedSkirtBounds(this.parts, this.partMap));
+  }
+
   public updatePartState(partStates: Record<string, { visible: boolean; opacity: number }>): void {
+    let refreshCloth = false;
     let anyAnimProp = false;
     for (const p of this.parts) {
       const st = partStates[p.meta.id];
@@ -2791,6 +2052,12 @@ export class Live2DWebGLRenderer {
         const faded = p.meta.opacity !== st.opacity;
         if (toggled) {
           p.meta.visible = st.visible;
+          if (
+            p.role === Role.WHALE_TAIL ||
+            p.role === Role.SKIRT_PLEATED ||
+            p.role === Role.CLOTH_SWAY
+          )
+            refreshCloth = true;
           if (st.visible) p.needsDeform = true;
           else this.lastParamsValid = false;
         }
@@ -2807,29 +2074,14 @@ export class Live2DWebGLRenderer {
         ) {
           this.lastParamsValid = false;
         }
-        if (toggled && this.anchors && this.manifest) {
-          if (p.role === Role.WHALE_TAIL) {
-            this.anchors.tailSpines = computeTailSpineSet(
-              this.parts,
-              this.partMap,
-              this.manifest.canvasWidth,
-              this.manifest.canvasHeight
-            );
-            this.lastParamsValid = false;
-          } else if (p.role === Role.SKIRT_PLEATED || p.role === Role.CLOTH_SWAY) {
-            const skirt = computeUnifiedSkirtBounds(this.parts, this.partMap);
-            this.anchors.hasSkirtBounds = skirt.hasSkirtBounds;
-            this.anchors.skirtX = skirt.skirtX;
-            this.anchors.skirtY = skirt.skirtY;
-            this.anchors.skirtW = skirt.skirtW;
-            this.anchors.skirtH = skirt.skirtH;
-            this.lastParamsValid = false;
-          }
-        }
       }
       if (p.meta.visible && (p.role === Role.PROP_FLOAT || p.role === Role.PROP_HAND)) {
         anyAnimProp = true;
       }
+    }
+    if (refreshCloth) {
+      this.refreshClothAnchors();
+      this.lastParamsValid = false;
     }
     this.hasVisibleAnimatedProp = anyAnimProp;
   }
@@ -2920,7 +2172,8 @@ export class Live2DWebGLRenderer {
     xIn: number,
     yIn: number,
     depthParallax: number,
-    applyBreathLift: boolean
+    applyBreathLift: boolean,
+    atNeckJoint = false
   ): void {
     const uwRaw = (this.fBodyPivotY - yIn) / this.fUpperSpan;
     const uw = uwRaw < 0 ? 0 : uwRaw > 1.05 ? 1.05 : uwRaw;
@@ -2949,13 +2202,23 @@ export class Live2DWebGLRenderer {
       // The upper torso turns as a cylinder around the spine: the front of the chest moves
       // toward the turn, its outline at the shoulders holds, and layers standing in front
       // (collar, bow) move further by their depth. The collarbones tip: near side down.
-      const half = 2.2 * this.poseSpan;
+      // The fitted collar starts bending above the choker. Keep its extra
+      // forward travel off the neck joint shared by the face, hair and hat.
+      const fitted = !atNeckJoint && !!this.renderConfig.bodice;
+      const half = (fitted ? 2.46 : 2.2) * this.poseSpan;
       const lat = Math.max(-1, Math.min(1, (xIn - this.fNeckBase0X) / half));
       // The neck rises from the spine, near the cylinder's axis: it stays, and the turn
       // starts at the collar.
-      const c = Math.max(0, Math.min(1, (yIn - this.fNeckCollarY) / (0.5 * this.poseSpan)));
+      const c = Math.max(
+        0,
+        Math.min(
+          1,
+          (yIn - this.fNeckCollarY + (fitted ? 0.34 : 0) * this.poseSpan) /
+            ((fitted ? 1.49 : 0.5) * this.poseSpan)
+        )
+      );
       const w = chest * c * c * (3 - 2 * c);
-      const front = Math.sqrt(1 - lat * lat);
+      const front = fitted ? upperChest(lat) : Math.sqrt(1 - lat * lat);
       nx += this.fBx * torso.front * this.poseSpan * front * w * depthParallax;
       ny -= this.fBx * torso.clavicle * this.poseSpan * lat * w;
     }
@@ -3200,6 +2463,48 @@ export class Live2DWebGLRenderer {
     return Math.max(0, xa - x, x - xb);
   }
 
+  /** How far canvas x lies from the middle of the eye white: 1 at its drawn sides. */
+  private lidAcross(left: boolean, x: number): number {
+    const c = this.lidEdges(left);
+    if (!c) return 0;
+    const b = c.part.meta.bounds,
+      n = c.top.length;
+    const mid = b.x + (((c.i0 + c.i1) / 2 + 0.5) / n) * b.w;
+    return Math.abs(x - mid) / Math.max(1, (((c.i1 - c.i0) / 2) * b.w) / n);
+  }
+
+  /** How far the head has turned this eye to the far side: 0 not at all, 1 fully. */
+  private lidAway(left: boolean): number {
+    return Math.max(0, Math.min(1, -this.lidInnerSide(left) * this.fTurnX));
+  }
+
+  /** Which way the nose lies from this eye: 1 for larger canvas x, -1 for smaller. */
+  private lidInnerSide(left: boolean): number {
+    const a = this.partMap.get(left ? 'eye_L_sclera' : 'eye_R_sclera')?.meta.bounds;
+    const b = this.partMap.get(left ? 'eye_R_sclera' : 'eye_L_sclera')?.meta.bounds;
+    return a && b ? Math.sign(b.x + b.w / 2 - a.x - a.w / 2) : 0;
+  }
+
+  /**
+   * Canvas y, at canvas x, of the line an eye shuts onto (rest pose). A head drawn tilted has
+   * its eyes on a slanted line: a lid that shut level would lie askew on that face. An eye
+   * opened wider than drawn (open > 1) grows straight up and down.
+   */
+  private shutLineY(left: boolean, x: number, open: number): number {
+    const a = this.partMap.get(left ? 'eye_L_sclera' : 'eye_R_sclera')!.meta.bounds;
+    const cy = a.y + a.h * 0.58;
+    const b = this.partMap.get(left ? 'eye_R_sclera' : 'eye_L_sclera')?.meta.bounds;
+    if (!this.fLashBend || !this.layout.projectLids || !b || open > 1) return cy;
+    const slope = (b.y + b.h / 2 - a.y - a.h / 2) / (b.x + b.w / 2 - a.x - a.w / 2 || 1);
+    const t = (x - a.x - a.w / 2) / (a.w / 2);
+    // Shut, the lid lies along the lower lid: a shallow bow, deepest in the middle.
+    // Turned away, the eye narrows, and the same bow would curl its short lid into a hook.
+    const depth = LID_SHUT_BOW * a.w * Math.max(0, 1 - open) * (1 - 0.55 * this.lidAway(left));
+    const lid = left ? this.lidL : this.lidR;
+    const bow = depth * (lid.active ? lid.arc(t) : Math.max(-0.6, 1 - t * t));
+    return cy + slope * (t * a.w) * 0.5 + bow;
+  }
+
   private lidEdges(left: boolean) {
     const part = this.partMap.get(left ? 'eye_L_sclera' : 'eye_R_sclera');
     if (!part?.alpha) return null;
@@ -3275,6 +2580,24 @@ export class Live2DWebGLRenderer {
     this.skullRole = role;
   }
 
+  /** Inner and outer ends of the upper lashes, for the eye on the canvas' left, then right. */
+  private eyeEndsFor(): [[number, number], [number, number]][] | null {
+    const r = this.partMap.get('eye_R_lashes_upper')?.meta.bounds,
+      l = this.partMap.get('eye_L_lashes_upper')?.meta.bounds;
+    if (!l || !r) return null;
+    const trim = 0.04;
+    return [
+      [
+        [r.x + r.w * (1 - trim), r.y + r.h * 0.6],
+        [r.x + r.w * trim, r.y + r.h * 0.6],
+      ],
+      [
+        [l.x + l.w * trim, l.y + l.h * 0.6],
+        [l.x + l.w * (1 - trim), l.y + l.h * 0.6],
+      ],
+    ];
+  }
+
   private faceProfileFor(manifest: RigManifest): FaceProfile | null {
     if (!this.skull.active) return null;
     const part = this.parts.find((p) => p.role === Role.FACE_BASE && p.alpha && !p.meta.roleAs);
@@ -3287,6 +2610,20 @@ export class Live2DWebGLRenderer {
     this.skull.prepare(manifest, this.poseSpan, this.fTurnX, this.fTurnY);
     this.faceProfileCache = { part, span: this.poseSpan, profile };
     return profile;
+  }
+
+  private fairRowsCache: { profile: FaceProfile; rows: FairRows | null } | null = null;
+
+  private fairRowsFor(): FairRows | null {
+    const profile = this.skull.profile,
+      part = this.faceProfileCache?.part;
+    if (!profile || !part?.alpha) return null;
+    if (this.fairRowsCache?.profile !== profile)
+      this.fairRowsCache = {
+        profile,
+        rows: this.skull.buildFairRows(part.alpha, part.meta.bounds),
+      };
+    return this.fairRowsCache!.rows;
   }
 
   /** Projects the painted nose tip the same way the nose part is deformed. */
@@ -3321,7 +2658,47 @@ export class Live2DWebGLRenderer {
     gl.uniform2f(this.uNoseAxis, Math.cos(angle), Math.sin(angle));
   }
 
-  private relaxHairInPlace(restY: number): void {
+  private readonly locks = new FrontHair();
+
+  private prepareLocks(anchors: UnifiedRigAnchors, p: ParamValues): void {
+    const locks = this.locks,
+      span = this.poseSpan;
+    locks.active =
+      this.skull.active &&
+      !!span &&
+      anchors.hasBangsBounds &&
+      this.skull.solid?.hairRoundness !== undefined &&
+      !!this.renderConfig.frontHairUnified;
+    if (!locks.active) return;
+    this.prepareTuck();
+    locks.prepare(span, p.ParamHairFront, p.ParamHairSide1, p.ParamHairSide2);
+    this.readyEyeGuard();
+    const g = this.eyeGuard;
+    if (!g.ready) return;
+    const role = this.skullRole;
+    this.skullRole = Role.HAIR_SIDE;
+    this.skull.round = true;
+    const yaw = Math.min(1, Math.abs(this.fTurnX));
+    const turn = yaw < 0.12 ? yaw * yaw * (2 / 0.12 - yaw / (0.12 * 0.12)) : yaw;
+    for (let k = 0; k < 2; k++) {
+      const sign = k === 0 ? 1 : -1;
+      const overlap = span * 0.13;
+      const x = g.restX[k] - sign * overlap,
+        y = g.restY[k] + span * 0.085;
+      locks.swing(x, y, anchors);
+      this.applyHeadTransformInPlace(x + locks.dx, y + locks.dy, 0, 0, 0);
+      const gap =
+        ((this.tmpX - g.liveX[k]) * this.fCosHeadRoll +
+          (this.tmpY - g.liveY[k]) * this.fSinHeadRoll) *
+        sign;
+      const want = -overlap * g.width[k] * (1 - 0.68 * turn) + EYE_CLEAR_TURN * span * turn;
+      locks.setGuard(k, x, y, want - gap, turn);
+    }
+    this.skull.round = false;
+    this.skullRole = role;
+  }
+
+  private relaxHairInPlace(restY: number, restX?: number): void {
     if (!this.hangSpan) return;
     // Long lengths hang down; the portion attached to the skull stays rigid.
     const below = Math.max(0, restY - this.fNeckBase0Y);
@@ -3337,7 +2714,11 @@ export class Live2DWebGLRenderer {
     // The body's own lean stays, so hair lying on the back goes with the torso. The bend is
     // spread over a long stretch, so a coarse hair mesh does not show it as a kink.
     const weight = Math.min(1, below / (4 * this.hangSpan));
-    const w = weight * weight * (3 - 2 * weight) * hang;
+    const w =
+      hang *
+      (restX !== undefined && this.skull.rear.active
+        ? releaseTilt(restX - this.fHeadBase0X, restY - this.fHeadBase0Y, this.hangSpan)
+        : weight * weight * (3 - 2 * weight));
     this.rotate2DInPlace(
       this.tmpX,
       this.tmpY,
@@ -3360,8 +2741,21 @@ export class Live2DWebGLRenderer {
     anchors: UnifiedRigAnchors,
     p: ParamValues,
     /** strandGroup: canvas x of the piece's centre, whose turn the whole piece takes. */
-    groupX = NaN
+    groupX = NaN,
+    /** A clip or strap on the hair: its middle. */
+    stiffAt?: readonly [number, number],
+    partId?: string
   ): void {
+    if (this.locks.active) {
+      this.locks.swing(bx0, by0, anchors);
+      this.placeOnCrown(x + this.locks.dx, y + this.locks.dy, bx0, by0, stiffAt, partId);
+      const clearance = this.locks.clearance(bx0, by0);
+      this.tmpX += clearance * this.fCosHeadRoll;
+      this.tmpY += clearance * this.fSinHeadRoll;
+      if (this.tuck.on) this.tuckHairInPlace();
+      this.relaxHairInPlace(by0);
+      return;
+    }
     // The roots ride the head; the swing builds through the middle of the hair to its ends. The
     // fringe is short and keeps to its own small swing; toward the side locks it hands over to
     // theirs by where a point lies, so overlapping layers stay together. The outer hair of a
@@ -3391,6 +2785,13 @@ export class Live2DWebGLRenderer {
       this.relaxHairInPlace(by0);
       return;
     }
+    const pin = this.renderConfig.hairRootPin;
+    if (this.skull.solid) {
+      this.placeOnCrown(hx, hy, bx0, by0, stiffAt, partId);
+      if (this.poseSpan) this.clearEyesInPlace(bx0, by0, beside, 0, wide);
+      this.relaxHairInPlace(by0);
+      return;
+    }
     // Straight strands on the arc-face turn. Above the fringe's tips each point moves by a
     // straight blend from the crown seat (roots pinned under the hat, rigging spec: the roots
     // on top of the head do not move) to the turn the column takes at the tips, so a straight
@@ -3399,16 +2800,22 @@ export class Live2DWebGLRenderer {
     // point follows the head surface where it lies, which meets the blend at the tips.
     const yRef = anchors.bangsTopY + 0.8 * anchors.bangsH;
     let k = 1;
-    const pin = this.renderConfig.hairRootPin;
     if (pin) k = Math.max(0, (by0 - pin.at[1]) / Math.max(1, yRef - pin.at[1]));
     const fringe = groupX === groupX;
+    this.skull.round = !!pin?.arc;
     // A fringe strand runs on straight to its tip; the long side locks turn to the cheek.
-    if (by0 >= yRef && !fringe) {
+    const hang = by0 >= yRef && !fringe;
+    if (hang && !pin?.arc) {
       this.frontFieldInPlace(hx, hy, bx0, rootW, anchors);
     } else {
-      this.frontFieldInPlace(hx, yRef, bx0, rootW, anchors);
-      const refX = this.tmpX - hx,
-        refY = this.tmpY - yRef;
+      const yRead = hang ? hy : yRef;
+      this.frontFieldInPlace(hx, yRead, bx0, rootW, anchors);
+      // The tilt of the head carries a point by how far it is from the pivot, so the offset read
+      // at the tips' height is brought to the point's own height. Without that the blend below
+      // bends every strand the wrong way round when the head tilts.
+      const drop = yRead - hy;
+      const refX = this.tmpX - hx + drop * this.fSinHeadRoll,
+        refY = this.tmpY - yRead - drop * (this.fCosHeadRoll - 1);
       let rootX = refX,
         rootY = refY;
       if (pin) {
@@ -3416,9 +2823,36 @@ export class Live2DWebGLRenderer {
         rootX = this.tmpX - hx;
         rootY = this.tmpY - hy;
       }
-      this.tmpX = hx + rootX + (refX - rootX) * k;
-      this.tmpY = hy + rootY + (refY - rootY) * k;
+      if (pin?.arc) {
+        // Hair lies on the round of the skull: its top edge travels with the hat that sits on it,
+        // and from there each strand leaves toward the turn and comes down straight, like a
+        // meridian. The curve starts at that edge, so no part of it in view is held still while
+        // the rest bends, and it starts softly, so it has no corner.
+        const top = pin.edge ? polylineY(pin.edge, bx0) : anchors.bangsTopY;
+        const end = anchors.bangsTopY + ARC_END * anchors.bangsH;
+        const t = Math.max(0, Math.min(1, (by0 - top) / Math.max(1, end - top)));
+        const s = t < CROWN_EASE ? (t * t) / (2 * CROWN_EASE) : t - CROWN_EASE / 2;
+        const q = s / (1 - CROWN_EASE / 2);
+        const bow = pin.arc * q * (2 - q) + (1 - pin.arc) * t;
+        const turn = Math.min(1, Math.abs(this.fAx) * 2);
+        const down = hang ? 1 : k + Math.max(0, t - k) * turn;
+        const a = this.skull.eyeAngle,
+          cr = this.fCosHeadRoll,
+          sr = this.fSinHeadRoll;
+        const ex = Math.cos(a) * cr - Math.sin(a) * sr,
+          ey = Math.cos(a) * sr + Math.sin(a) * cr;
+        const dx = refX - rootX,
+          dy = refY - rootY;
+        const across = (dx * ex + dy * ey) * bow,
+          along = (dy * ex - dx * ey) * down;
+        this.tmpX = hx + rootX + ex * across - ey * along;
+        this.tmpY = hy + rootY + ey * across + ex * along;
+      } else {
+        this.tmpX = hx + rootX + (refX - rootX) * k;
+        this.tmpY = hy + rootY + (refY - rootY) * k;
+      }
     }
+    this.skull.round = false;
     if (groupX === groupX && this.poseSpan) {
       // Strand groups lie on the curve of the head: the middle piece stands furthest forward
       // and leads the turn, the pieces either side lie further back and lag by their distance
@@ -3461,6 +2895,82 @@ export class Live2DWebGLRenderer {
     this.tmpY += (sy - this.tmpY) * side;
   }
 
+  /** The live jaw corner the near front hair goes in with (faceTurn.place.jaw.hair). */
+  private readonly tuck = { on: false, x: 0, y: 0, c: 1, s: 0, at: new Float32Array(2) };
+
+  private prepareTuck(): void {
+    const t = this.tuck;
+    t.on = this.skull.active && this.skull.jawCorner(t.at);
+    if (!t.on) return;
+    const role = this.skullRole,
+      keepX = this.tmpX,
+      keepY = this.tmpY;
+    this.skullRole = Role.FACE_BASE;
+    this.applyHeadTransformInPlace(t.at[0], t.at[1], 0, 0, 0);
+    this.skullRole = role;
+    const a = this.skull.eyeAngle;
+    t.c = Math.cos(a) * this.fCosHeadRoll - Math.sin(a) * this.fSinHeadRoll;
+    t.s = Math.sin(a) * this.fCosHeadRoll + Math.cos(a) * this.fSinHeadRoll;
+    // Where the corner stands before it is tucked in: the hair is placed by that.
+    this.skull.jawTuck(0, 0, t.at);
+    t.x = this.tmpX - (t.at[0] * t.c - t.at[1] * t.s);
+    t.y = this.tmpY - (t.at[0] * t.s + t.at[1] * t.c);
+    this.tmpX = keepX;
+    this.tmpY = keepY;
+  }
+
+  /** One field over where the hair lies, so the layers of the front hair never slide apart. */
+  private tuckHairInPlace(): void {
+    const t = this.tuck,
+      x = (this.tmpX - t.x) / this.poseSpan,
+      y = (this.tmpY - t.y) / this.poseSpan;
+    this.skull.jawTuck(x * t.c + y * t.s, y * t.c - x * t.s, t.at);
+    this.tmpX += t.at[0] * t.c - t.at[1] * t.s;
+    this.tmpY += t.at[0] * t.s + t.at[1] * t.c;
+  }
+
+  private placeOnCrown(
+    hx: number,
+    hy: number,
+    bx0: number,
+    by0: number,
+    stiffAt?: readonly [number, number],
+    partId?: string
+  ): void {
+    const pin = this.renderConfig.hairRootPin;
+    // One solid: root and tip are carried by the same turn of the same head.
+    const role = this.skullRole;
+    this.skullRole = Role.HAIR_SIDE;
+    this.skull.round = true;
+    this.applyHeadTransformInPlace(hx, hy, 0, 0, 0);
+    if (stiffAt) {
+      // A clip or strap gives less than hair: half of it keeps to its own middle.
+      const sx = this.tmpX,
+        sy = this.tmpY;
+      this.applyHeadTransformInPlace(stiffAt[0], stiffAt[1], 0, 0, 0);
+      const ox = hx - stiffAt[0],
+        oy = hy - stiffAt[1],
+        c = this.fCosHeadRoll,
+        s = this.fSinHeadRoll;
+      this.tmpX = (sx + this.tmpX + ox * c - oy * s) / 2;
+      this.tmpY = (sy + this.tmpY + ox * s + oy * c) / 2;
+    }
+    this.skull.round = false;
+    this.skullRole = role;
+    const join = this.renderConfig.headSolid?.headwear?.join;
+    if (join && pin && partId === join.part) {
+      // Sewn to the hat and lying on the hair: it goes with the hat at the seam and keeps
+      // half way between the two from there on.
+      const far = Math.hypot(bx0 - join.at[0], by0 - join.at[1]) / join.reach;
+      const w = 1 - 0.5 * smoothstep01(0.25, 1, far);
+      const sx = this.tmpX,
+        sy = this.tmpY;
+      this.crownSeatInPlace(hx, hy, pin);
+      this.tmpX = sx + (this.tmpX - sx) * w;
+      this.tmpY = sy + (this.tmpY - sy) * w;
+    }
+  }
+
   /** render.hairRootPin: where a point riding rigidly with the crown seat goes (tmpX, tmpY). */
   private crownSeatInPlace(
     x: number,
@@ -3468,11 +2978,81 @@ export class Live2DWebGLRenderer {
     pin: NonNullable<CharacterRenderConfig['hairRootPin']>
   ): void {
     const role = this.skullRole;
-    this.skull.anchorAt(pin.at[0], pin.at[1], 0, false);
+    const worn = this.renderConfig.headSolid?.headwear;
+    const at = pin.at;
+    this.skull.anchorAt(at[0], at[1], 0, false);
+    if (worn) this.skull.anchorDepth = worn.depth / this.poseSpan;
     this.skullRole = HEAD_ANCHOR_ROLE[pin.kind];
     this.applyHeadTransformInPlace(x, y, 0, 0, 0);
     this.skull.clearAnchor();
     this.skullRole = role;
+  }
+
+  /**
+   * Accumulate caster coverage once in the reusable clip mask
+   * target. Drawing-space projection includes contributors just outside the
+   * cropped view. The stencil prevents overlapping locks darkening twice.
+   */
+  private drawSoftCast(
+    receivers: readonly LoadedPart[],
+    casters: readonly LoadedPart[],
+    alpha: number,
+    soft: number,
+    color: readonly [number, number, number],
+    offset: (caster: LoadedPart, out: [number, number]) => boolean
+  ): void {
+    const gl = this.gl;
+    const dx = this.cachedViewportW,
+      dy = this.cachedViewportH;
+    const proj = this.castTransform;
+    const crown = receivers === this.layers.crown;
+    const group = crown || receivers === this.layers.backHairUnder;
+    const shadow = crown
+      ? this.renderConfig.headSolid?.headwear?.shape?.contact
+      : group
+        ? this.renderConfig.backHairShadow
+        : this.renderConfig.neckShadow;
+    const radius = shadow?.soft ?? soft;
+    castProjection(
+      proj,
+      this.cachedCanvasW,
+      this.cachedCanvasH,
+      dx,
+      dy,
+      this.cachedZoom,
+      this.cachedPanX,
+      this.cachedPanY,
+      radius
+    );
+    this.beginMask(dx, dy);
+    gl.uniform4fv(this.uCast, proj);
+    const ramp = crown ? this.renderConfig.headSolid?.headwear?.shape?.contact?.ramp : undefined;
+    gl.uniform2f(this.uCastRamp, ramp?.[0] ?? 0, ramp?.[1] ?? 0);
+    const off: [number, number] = [0, 0];
+    for (const caster of casters) {
+      const a = liveAlpha(caster);
+      if (a > 0.002 && offset(caster, off))
+        this.drawPartMesh(caster, a, 0, 0, 0, 10, off[0], off[1]);
+    }
+    this.bindMask();
+    gl.uniform2f(this.uCastStep, proj[0] * soft * 0.62, proj[1] * soft * 0.62);
+    gl.uniform3f(this.uShadowCol, ...color);
+    if (group) {
+      this.setStencilTest(true);
+      gl.clear(gl.STENCIL_BUFFER_BIT);
+      gl.stencilFunc(gl.EQUAL, 0, 0xff);
+      gl.stencilOp(gl.KEEP, gl.KEEP, gl.INCR);
+    }
+    // Multiply the tint only where ink is already present. Even the black
+    // band of a collar must darken and retain its coverage under the chin.
+    this.setBlend(true, gl.DST_COLOR, gl.ONE_MINUS_SRC_ALPHA);
+    for (const part of receivers) {
+      if (liveAlpha(part) > 0.002) this.drawPartMesh(part, alpha, 0, 0, 0, group ? 11 : 12);
+    }
+    this.setBlend(true, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    if (group) this.setStencilTest(false);
+    this.endClip();
+    gl.uniform3f(this.uShadowCol, ...FRINGE_SHADOW_COLOR);
   }
 
   /**
@@ -3489,25 +3069,29 @@ export class Live2DWebGLRenderer {
     offset: (caster: LoadedPart, out: [number, number]) => boolean
   ): void {
     const gl = this.gl;
+    if (this.renderConfig.light?.softCast && soft > 0) {
+      this.drawSoftCast(receivers, casters, alpha, soft, color, offset);
+      return;
+    }
     const off: [number, number] = [0, 0];
     this.setStencilTest(true);
     gl.uniform3f(this.uShadowCol, color[0], color[1], color[2]);
     const taps = soft > 0 ? BACK_SHADOW_TAPS : BACK_SHADOW_CENTER;
+    // All taps use exactly the same receiver stencil. Clear to 0 outside
+    // the silhouette and stamp 255 inside. A descending reference lets a
+    // pixel pass only on the first caster hit for each successive tap.
+    gl.clear(gl.STENCIL_BUFFER_BIT);
+    this.setColorMask(false);
+    gl.stencilFunc(gl.ALWAYS, 0xff, 0xff);
+    gl.stencilOp(gl.KEEP, gl.KEEP, gl.REPLACE);
+    for (const receiver of receivers)
+      if (receiver.meta.visible) this.drawPartMesh(receiver, 1, 0, 0, 0, 2);
+    this.setColorMask(true);
     for (let ti = 0; ti < taps.length; ti += 3) {
       const tx = taps[ti] * soft;
       const ty = taps[ti + 1] * soft;
       const ta = alpha * taps[ti + 2];
-      gl.clear(gl.STENCIL_BUFFER_BIT);
-      this.setColorMask(false);
-      gl.stencilFunc(gl.ALWAYS, 1, 0xff);
-      gl.stencilOp(gl.KEEP, gl.KEEP, gl.REPLACE);
-      for (const receiver of receivers)
-        if (receiver.meta.visible) this.drawPartMesh(receiver, 1, 0, 0, 0, 2);
-      this.setColorMask(true);
-      gl.stencilFunc(gl.EQUAL, 1, 0xff);
-      // Each pixel takes the shadow once (the stencil steps past it), so overlapping casters
-      // and the soft-edge taps do not stack into darker bands.
-      gl.stencilOp(gl.KEEP, gl.KEEP, gl.INCR);
+      gl.stencilFunc(gl.LESS, 0xfe - ti / 3, 0xff);
       for (const caster of casters) {
         const a = caster.meta.visible ? caster.liveOpacity : 0;
         if (a <= 0.002 || !offset(caster, off)) continue;
@@ -3566,6 +3150,11 @@ export class Live2DWebGLRenderer {
       const left = drop(1),
         dropped = left + (drop(0) - left) * m * m * (3 - 2 * m);
       if (dropped > 0) py = -dropped * tips * tips * (1 - beside);
+      // Turned and bowed, the fringe slides over the eye on the far side: its tips rise off it.
+      const far = smoothstep01(-0.45, 0.05, ((bx0 - g.midX) * Math.sign(this.fAx)) / this.poseSpan);
+      const bow = Math.max(0, -this.fAy) * Math.abs(this.fAx);
+      const low = by0 - g.restY[this.fAx > 0 ? 0 : 1] + 0.2 * this.poseSpan;
+      if (low > 0) py -= FAR_EYE_LIFT * low * bow * far;
     }
     this.tmpX = hx + px * c - py * s;
     this.tmpY = hy + px * s + py * c;
@@ -3592,6 +3181,7 @@ export class Live2DWebGLRenderer {
       role = this.skullRole;
     g.midX = (l.x + l.w + r.x) / 2;
     this.skullRole = Role.EYE_LASHES_UPPER;
+    this.skull.eyesFree = true;
     for (const [k, x, y, inner] of [
       [0, l.x + l.w, l.y + l.h * 0.6, l.x],
       [1, r.x, r.y + r.h * 0.6, r.x + r.w],
@@ -3609,11 +3199,49 @@ export class Live2DWebGLRenderer {
       g.liveX[k] = this.tmpX;
       g.liveY[k] = this.tmpY;
     }
+    this.skull.eyesFree = false;
     this.skullRole = role;
     this.tmpX = keepX;
     this.tmpY = keepY;
     g.ready = true;
   }
+
+  /** Follow the crown at the root. Hand over to the hanging lengths from jaw to shoulder. */
+  private blendHairRim(x: number, y: number, ry: number, behind: boolean): void {
+    if (ry < this.fNeckBase0Y + (BACK_HAND_OVER - 0.6) * this.poseSpan) {
+      const t = smoothstep01(-0.6, BACK_HAND_OVER - 0.6, (ry - this.fNeckBase0Y) / this.poseSpan);
+      const bx = this.tmpX,
+        by = this.tmpY;
+      const role = this.skullRole;
+      this.skullRole = Role.HAIR_SIDE;
+      this.skull.outline = true;
+      this.skull.behind = behind;
+      this.applyHeadTransformInPlace(x, y, 0, 0, 0);
+      this.skull.outline = false;
+      this.skull.behind = false;
+      this.skullRole = role;
+      this.tmpX += (bx - this.tmpX) * t;
+      this.tmpY += (by - this.tmpY) * t;
+    }
+  }
+
+  /** Shared projection for the simulated centre lines and their painted meshes. */
+  private drapeRear(x: number, y: number, rx: number, ry: number): void {
+    this.applyHeadTransformInPlace(x, y, 0, 0, 0);
+    this.blendHairRim(x, y, ry, false);
+    this.relaxHairInPlace(ry, rx);
+  }
+  private readonly projectLength = (
+    x: number,
+    y: number,
+    rx: number,
+    ry: number,
+    out: Float32Array | [number, number]
+  ): void => {
+    this.drapeRear(x, y, rx, ry);
+    out[0] = this.tmpX;
+    out[1] = this.tmpY;
+  };
 
   /** Sideways swing of the inner back hair at a rest height: none at the nape, most at its ends. */
   private innerBackSway(restY: number, p: ParamValues): number {
@@ -3876,12 +3504,23 @@ export class Live2DWebGLRenderer {
       )
     );
     this.poseSpan = manifest.faceTurn ? eyeSpan : 0;
-    // Long hair hangs on every rig unless explicitly disabled via render.hairHang === 0.
-    this.hangSpan = this.renderConfig.hairHang === 0 ? 0 : eyeSpan;
+    // Long hair hangs on any rig that asks for it, face-turn config or not.
+    this.hangSpan = this.poseSpan || (this.renderConfig.hairHang !== undefined ? eyeSpan : 0);
     // Leave room for tracking sources that already drive the body channels.
     this.neckJoin = manifest.faceTurn?.neckJoin;
     this.skull.prepare(manifest, this.poseSpan, this.fTurnX, this.fTurnY);
+    const hs = this.renderConfig.headSolid;
+    this.skull.solid = hs && this.poseSpan ? this.skull.solidFrom(hs) : null;
+    const depth = this.renderConfig.backHairGlobe?.drapeDepth;
+    this.skull.rear.prepare(
+      this.skull.solid && depth ? depth / this.poseSpan : 0,
+      this.fTurnX,
+      this.fTurnY,
+      this.skull.solid?.turn ?? 0
+    );
+    this.skull.crownUp = this.renderConfig.hairRootPin?.arc ? CROWN_UP_TURN : 0;
     this.skull.profile = this.faceProfileFor(manifest);
+    this.skull.eyeEnds = this.eyeEndsFor();
     this.shoulderLift =
       this.poseSpan *
       0.06 *
@@ -3893,7 +3532,7 @@ export class Live2DWebGLRenderer {
     this.shoulderSlope = this.fAzRad * 0.135 * (1 - Math.min(1, Math.abs(this.fBzRad) * 4));
 
     // 1. Live Neck Base & Body Roll
-    this.evalBodyPointInPlace(this.fNeckBase0X, this.fNeckBase0Y, 1.0, true);
+    this.evalBodyPointInPlace(this.fNeckBase0X, this.fNeckBase0Y, 1.0, true, true);
     this.fLiveNeckBaseX = this.tmpX;
     this.fLiveNeckBaseY = this.tmpY;
     const neckBaseUWRaw = (this.fBodyPivotY - this.fNeckBase0Y) / this.fUpperSpan;
@@ -3966,10 +3605,29 @@ export class Live2DWebGLRenderer {
     this.fSneer = unit01(p.ParamNoseSneer);
     this.fCheekPuff = Math.max(0, Math.min(1, p.ParamCheekPuff));
 
+    const bend = this.fLashBend && this.renderConfig.smileBend === true;
+    this.lidL.prepare(
+      bend && !!this.lidEdges(true),
+      this.fOpenL,
+      this.fSmileL,
+      this.lidAway(true),
+      this.skull.eyeAngle
+    );
+    this.lidR.prepare(
+      bend && !!this.lidEdges(false),
+      this.fOpenR,
+      this.fSmileR,
+      this.lidAway(false),
+      this.skull.eyeAngle
+    );
     this.fSmileClosedL =
-      this.fSmileL > 0.76 && this.fOpenL < 0.45 ? (this.fSmileL - 0.76) / 0.24 : 0;
+      !this.lidL.active && this.fSmileL > 0.76 && this.fOpenL < 0.45
+        ? (this.fSmileL - 0.76) / 0.24
+        : 0;
     this.fSmileClosedR =
-      this.fSmileR > 0.76 && this.fOpenR < 0.45 ? (this.fSmileR - 0.76) / 0.24 : 0;
+      !this.lidR.active && this.fSmileR > 0.76 && this.fOpenR < 0.45
+        ? (this.fSmileR - 0.76) / 0.24
+        : 0;
     this.fClosedFactorL = Math.max(
       this.fOpenL < 0.32 ? (0.32 - this.fOpenL) / 0.32 : 0,
       this.fSmileClosedL
@@ -3982,10 +3640,25 @@ export class Live2DWebGLRenderer {
     const openT = smoothstep01(0.1, 0.16, this.fMouthOpen);
     this.fOpenAlpha = openT;
     this.fClosedMouthAlpha = 1 - openT;
+    const seam = this.renderConfig.lipSeam;
+    if (seam) {
+      this.lips.prepare(
+        seam,
+        this.fMouthOpen,
+        this.fMouthForm,
+        this.fMouthPucker,
+        this.fMouthFunnel,
+        this.fMouthX,
+        this.fine
+      );
+      this.fOpenAlpha = this.lips.openAlpha;
+      this.fClosedMouthAlpha = this.lips.closedAlpha;
+    }
     const poutDriver = Math.max(this.fMouthPucker, this.fMouthFunnel);
-    const hasVisiblePout = this.layers.pout.some((part) => ownAlpha(part) > 0);
-    // The pout gives way as the tongue comes out, and stays 0 when the rig has no visible mouth_pout layer.
-    this.fPoutBlend = computePoutBlend(poutDriver, this.tongue.poutKeep, hasVisiblePout);
+    // The pout gives way as the tongue comes out.
+    // Without a drawn pout the open mouth itself narrows into the rounded shape and stays shown.
+    const hasPout = this.layers.pout.some((part) => ownAlpha(part) > 0);
+    this.fPoutBlend = computePoutBlend(poutDriver, this.tongue.poutKeep, hasPout);
     this.fCavityShown = mouthCavityDrawn(
       this.layers.cavity,
       ownAlpha,
@@ -3999,13 +3672,20 @@ export class Live2DWebGLRenderer {
       ownAlpha,
       liveAlpha
     );
-    this.fMouthScaleX = computeMouthScaleX(
-      this.fMouthForm,
-      this.fMouthFunnel,
-      this.fMouthPucker,
-      this.fine.weigh(-0.14, -0.1, 0.08, 0.06),
-      hasVisiblePout
-    );
+    const fineScale = this.fine.weigh(-0.14, -0.1, 0.08, 0.06);
+    this.fMouthScaleX = this.layout.authoredMouth
+      ? 0.86 +
+        this.fMouthForm * 0.28 -
+        this.fMouthFunnel * 0.32 -
+        this.fMouthPucker * 0.38 +
+        fineScale
+      : computeMouthScaleX(
+          this.fMouthForm,
+          this.fMouthFunnel,
+          this.fMouthPucker,
+          fineScale,
+          hasPout
+        );
     this.fMouthScaleY = this.fine.heightScale;
     this.fMouthShiftX = this.fMouthX * 7.5;
     this.fTailTravelActive = Math.abs(p.ParamTailSway) > 0.002;
@@ -4069,6 +3749,8 @@ export class Live2DWebGLRenderer {
       this.backHairWarpDy[12 + c] = -Math.abs(s2) * 0.19;
     }
 
+    const prevRole = this.skullRole;
+    this.skullRole = Role.BACK_HAIR_WARP;
     for (const strand of this.layers.strands) {
       strand.update(
         [p.ParamHairBack1, p.ParamHairBack2],
@@ -4076,9 +3758,99 @@ export class Live2DWebGLRenderer {
         this.innerBackSway(strand.spec.path[0][1], p),
         this.xy
       );
+      if (this.skull.rear.active) strand.constrain(this.projectLength, this.poseSpan, this.xy);
     }
+    this.skullRole = prevRole;
     this.eyeGuard.ready = false;
+    this.prepareLocks(anchors, p);
+    const reach = manifest.faceTurn?.fairOutline;
+    this.skull.prepareFair(reach ? this.fairRowsFor() : null, reach ?? 0);
+    const worn = hs?.headwear,
+      shape = worn?.shape,
+      seat = this.renderConfig.hairRootPin;
+    if (worn && shape && seat && this.skull.solid) {
+      this.crownSeatInPlace(shape.brim[0], shape.brim[1], seat);
+      const cx = this.tmpX,
+        cy = this.tmpY;
+      const [px, py] = shape.pin;
+      this.placeOnCrown(px, py, px, py);
+      const pinX = this.tmpX,
+        pinY = this.tmpY;
+      const [tx, ty] = shape.band.end;
+      this.placeOnCrown(tx, ty, tx, ty);
+      const nod = (this.fTurnY > 0 ? this.skull.solid.up : this.skull.solid.down) * this.fTurnY;
+      this.headwear.prepare(worn, {
+        cx,
+        cy,
+        pinX,
+        pinY,
+        bandX: this.tmpX,
+        bandY: this.tmpY,
+        eye: this.skull.eyeAngle,
+        roll: totalHeadRoll,
+        yaw: this.fTurnX,
+        pitch: this.fTurnY,
+        turn: this.skull.solid.turn * this.fTurnX,
+        nod,
+        mid: p.ParamHeadRibbon1 ?? 0,
+        tail: p.ParamHeadRibbon2 ?? 0,
+        charm: p.ParamHeadPendant ?? 0,
+      });
+    } else this.headwear.clear();
 
+    const fittings = this.renderConfig.bodice;
+    if (fittings && this.poseSpan) {
+      const span = this.poseSpan;
+      const angle = this.fLiveBodyRollAtNeck + 0.74 * this.shoulderSlope;
+      const scale = 1 - 0.034 * this.fBx * this.fBx;
+      this.bodice.prepare(fittings, span, this.fAx, this.fAy, this.fAzRad, this.fNeckPitchY);
+      this.evalBodyPointInPlace(...fittings.choker, 1, true);
+      this.bodice.choker.set(
+        fittings.choker,
+        this.tmpX + span * (0.016 * this.fAx + 0.021 * this.fBx),
+        this.tmpY,
+        scale,
+        1,
+        angle + 0.051 * this.fAzRad
+      );
+      this.evalBodyPointInPlace(...fittings.buckle, 1, true);
+      this.bodice.buckle.set(
+        fittings.buckle,
+        this.tmpX - 0.008 * span * this.fBx,
+        this.tmpY,
+        scale,
+        1,
+        angle
+      );
+      this.evalBodyPointInPlace(...fittings.wrist, 1, true);
+      this.bodice.wrist.place(
+        fittings.wrist,
+        this.tmpX,
+        this.tmpY,
+        span * 0.69,
+        span * 0.55,
+        scale,
+        angle,
+        2.1
+      );
+      this.evalBodyPointInPlace(...fittings.plush.at, 1, true);
+      this.bodice.plush.place(
+        fittings.plush.at,
+        this.tmpX,
+        this.tmpY,
+        span * 0.99,
+        span * 1.54,
+        1 - 0.016 * this.fBx * this.fBx,
+        angle,
+        1.78
+      );
+    }
+    this.skirtSurface.prepare(
+      this.renderConfig.skirtDrape,
+      p.ParamSkirtSway,
+      p.ParamRibbonSway,
+      this.fBreath
+    );
     this.skirtWarpDx.fill(0);
     this.skirtWarpDy.fill(0);
     const sway1 = p.ParamSkirtSway * 16;
@@ -4096,7 +3868,6 @@ export class Live2DWebGLRenderer {
 
   private readonly gripTarget = new Float32Array(2);
   private readonly gripSelf = new Float32Array(2);
-  private readonly glueEntries: Array<Parameters<typeof applyGlues>[0][number]> = [];
 
   /**
    * Rig-declared grip bindings (`grip: { part, at }`): after every part has been deformed this
@@ -4104,9 +3875,7 @@ export class Live2DWebGLRenderer {
    * of the target part now is (e.g. a hand holding up a skirt follows the skirt sway).
    */
   private applyGlue(params: ParamValues): void {
-    if (this.glues.length === 0) return;
-    const entries = this.glueEntries;
-    entries.length = 0;
+    const entries = [];
     for (const g of this.glues) {
       if (!g.a.meta.visible || !g.b.meta.visible || !g.pairs.length) continue;
       const strength = glueStrengthAt(g.spec.strength, params as unknown as Record<string, number>);
@@ -4154,6 +3923,11 @@ export class Live2DWebGLRenderer {
 
   private deformPart(part: LoadedPart, p: ParamValues, anchors: UnifiedRigAnchors): void {
     const role = part.role;
+    const lip = this.renderConfig.lipSeam;
+    const seam =
+      lip && (part.meta.id === lip.line || part.meta.id === lip.cavity || part.meta.id === lip.lip)
+        ? lip
+        : null;
     const base = part.basePositions;
     // Blend shapes on the part's own vertices move its rest positions before any deformer.
     let restOffset: Float32Array | null = null;
@@ -4182,10 +3956,20 @@ export class Live2DWebGLRenderer {
     const b = part.meta.bounds;
 
     this.skullRole = role;
-    const headAnchor = this.skull.active ? part.meta.headAnchor : undefined;
+    const fittings = this.poseSpan ? this.renderConfig.bodice : undefined;
+    const fittedPanel =
+      fittings &&
+      (role === Role.BODY_INNER || role === Role.ARM_LIMB || part.meta.id === fittings.lapel);
+    const carriesPlush = part.meta.id === fittings?.plush.part;
+    const projection =
+      this.headwear.layer(part.meta.id) ?? this.skirtSurface.layer(part.meta.id) ?? role;
+    const headAnchor = this.skull.active && projection === role ? part.meta.headAnchor : undefined;
     if (headAnchor) {
       // Worn on the head and stiff: the whole part takes the head surface's motion at its seat.
-      this.skull.anchorAt(headAnchor.at[0], headAnchor.at[1], 0, false);
+      const worn = this.renderConfig.headSolid?.headwear;
+      const at = headAnchor.at;
+      this.skull.anchorAt(at[0], at[1], 0, false);
+      if (worn) this.skull.anchorDepth = worn.depth / this.poseSpan;
       this.skullRole = HEAD_ANCHOR_ROLE[headAnchor.kind];
     }
     const ax = this.skull.active ? 0 : this.fAx;
@@ -4211,6 +3995,15 @@ export class Live2DWebGLRenderer {
     const skirtTurn = -p.ParamSkirtSway;
     const cheekPuff = this.fCheekPuff;
     const timeSec = this.fTimeSec;
+    let drapeOffset = 0;
+    if (role === Role.ARM_LIMB && part.meta.drape) {
+      const idle = fittings
+        ? sleeveFlutter(timeSec, part.hashPhase)
+        : Math.sin(timeSec * 1.35 + part.hashPhase * 2.7) * 0.06 +
+          Math.sin(timeSec * 0.83 + 1.3) * 0.04;
+      const input = p.ParamRibbonSway * 0.8 + p.ParamSkirtSway * 0.35 + idle;
+      drapeOffset = (fittings ? drapeDrive(input) : input) * (part.meta.drape.amp ?? 30);
+    }
 
     let opacity = part.meta.opacity;
     let ledGlow = 0;
@@ -4221,7 +4014,8 @@ export class Live2DWebGLRenderer {
     const lookX = this.look[isLeftPart ? 0 : 2];
     const lookY = this.look[isLeftPart ? 1 : 3];
     const ownPupil = isLeftPart ? this.hasIndependentPupilsL : this.hasIndependentPupilsR;
-    // With bent lashes a blink closes the eye by itself: only a smile swaps in the closed layer.
+    const lid = isLeftPart ? this.lidL : this.lidR;
+    // With continuous smiles the upper lash is the closed eye throughout the blink.
     const lashBends = this.fLashBend && this.lidEdges(isLeftPart) !== null;
     const eyeClosedF = lashBends
       ? isLeftPart
@@ -4252,8 +4046,13 @@ export class Live2DWebGLRenderer {
             ? this.fClosedFactorL
             : this.fClosedFactorR
           : eyeClosedF;
-      const closeFade =
-        eyeOpenVal < 0.16 && !bentUpper ? Math.max(0, (eyeOpenVal - 0.04) / 0.12) : 1;
+      const closeFade = bentUpper
+        ? 1
+        : lid.active
+          ? lid.visibility
+          : eyeOpenVal < 0.16
+            ? Math.max(0, (eyeOpenVal - 0.04) / 0.12)
+            : 1;
       opacity *= Math.max(0, 1 - closedF * 1.15) * closeFade;
     } else if (role === Role.EYE_STARRY) {
       const eyeOpenVal = isLeftPart ? openL : openR;
@@ -4292,7 +4091,6 @@ export class Live2DWebGLRenderer {
       opacity *= Math.max(0.15, this.fOpenAlpha) * fine.cavityAlpha;
     }
 
-    // Gate cybernetic cat-ear LED glow on explicit part/rig ledGlow capability so organic animal ears never glow.
     if (role === Role.CAT_EAR && (part.meta.ledGlow ?? this.manifest?.capabilities.ledGlow)) {
       ledGlow = Math.max(0, (p.ParamCatEarGlow - 0.45) * 0.95);
     }
@@ -4303,6 +4101,8 @@ export class Live2DWebGLRenderer {
       // Avoid double-stacking shader cheek blush on rigs that already provide dedicated blush_L/R parts
       const hasDedicatedBlush = this.partMap.has('blush_L') || this.partMap.has('blush_R');
       cheekBlush = hasDedicatedBlush ? 0 : Math.max(0, p.ParamCheek);
+      if (this.renderConfig.cheekCurve !== undefined)
+        cheekBlush = Math.min(1, cheekBlush) ** this.renderConfig.cheekCurve;
     }
     if (role === Role.BLUSH) {
       opacity *= Math.max(0.15, Math.min(0.88, 0.2 + p.ParamCheek * 0.68));
@@ -4368,6 +4168,28 @@ export class Live2DWebGLRenderer {
         ? anchors.armRH
         : Math.max(1, b.h);
 
+    // Shoulder position and the manual arm turn are constant over a sleeve.
+    let armAngle = 0,
+      liveShX = 0,
+      liveShY = 0,
+      shRoll = 0;
+    if (role === Role.ARM_LIMB) {
+      const param = isLeftArm ? p.ParamArmL : p.ParamArmR;
+      const dir = isLeftArm ? -1 : 1;
+      const sw = this.armSwing;
+      armAngle =
+        ((fittings ? sleeveBreath(breath) : (breath - 0.5) * 0.048) +
+          param * (param > 0 ? sw.out : sw.in)) *
+          dir +
+        skirtTurn * 0.058;
+      if (sw.keepInFrame && armAngle * dir > 0)
+        armAngle = easeOutward(armAngle * dir, this.armOutLimit[isLeftArm ? 0 : 1]) * dir;
+      this.evalBodyPointInPlace(armShX, armShY, 1, true);
+      liveShX = this.tmpX;
+      liveShY = this.tmpY;
+      const upper = Math.max(0, Math.min(1, (this.fBodyPivotY - armShY) / this.fUpperSpan));
+      shRoll = bzRad * 0.52 * (0.32 + 0.68 * upper) * (this.poseSpan ? BODY_ROLL_SWING : 1);
+    }
     const sideParentRootX = isLeftPart
       ? anchors.hasSideHairL
         ? anchors.sideHairLRootX
@@ -4454,8 +4276,46 @@ export class Live2DWebGLRenderer {
       const h9StartY = y;
       this.h9LocalSet = false;
 
-      switch (role) {
+      switch (projection) {
+        case 'hat-solid':
+        case 'hat-clip':
+        case 'hat-band':
+        case 'hat-ribbon': {
+          const q = this.headwear.map(projection, x, y);
+          x = q[0];
+          y = q[1];
+          break;
+        }
+        case 'skirt-cord':
+        case 'skirt-first':
+        case 'skirt-second': {
+          this.skirtSurface.map(projection, x, y);
+          this.evalBodyPointInPlace(this.skirtSurface.x, this.skirtSurface.y, 1, true);
+          x = this.tmpX;
+          y = this.tmpY;
+          break;
+        }
         case Role.BODY_INNER: {
+          const dress = this.renderConfig.skirtDrape;
+          if (dress && by0 >= dress.waist[1]) {
+            if (by0 >= dress.feet) {
+              x = bx0;
+              y = by0;
+              break;
+            }
+            this.skirtSurface.map('skirt-centre', x, y);
+            this.evalBodyPointInPlace(this.skirtSurface.x, this.skirtSurface.y, 1, true);
+            const fixed = this.skirtSurface.planted;
+            x = this.tmpX + (bx0 - this.tmpX) * fixed;
+            y = this.tmpY + (by0 - this.tmpY) * fixed;
+            break;
+          }
+          if (fittings) {
+            this.evalBodyPointInPlace(x, y, 1, true);
+            x = this.tmpX;
+            y = this.tmpY;
+            break;
+          }
           if (by0 < this.fNeckCollarY) {
             this.applyNeckDeformInPlace(x, y);
             x = this.tmpX;
@@ -4526,12 +4386,10 @@ export class Live2DWebGLRenderer {
           break;
         }
         case Role.SKIRT_PLEATED: {
-          const su = anchors.hasSkirtBounds
-            ? Math.max(0, Math.min(1, (bx0 - anchors.skirtX) / anchors.skirtW))
-            : u;
-          const sv = anchors.hasSkirtBounds
-            ? Math.max(0, Math.min(1, (by0 - anchors.skirtY) / anchors.skirtH))
-            : v;
+          // Layered skirts share a single surface, even when a panel is cropped to its own texture.
+          const shared = anchors.hasSkirtBounds && this.layout.worldSkirt;
+          const su = shared ? unit01((bx0 - anchors.skirtX) / anchors.skirtW) : u;
+          const sv = shared ? unit01((by0 - anchors.skirtY) / anchors.skirtH) : v;
           evalCubicWarpDeltaInto(su, sv, this.skirtWarpDx, this.skirtWarpDy, this.warpOut);
           x += this.warpOut[0];
           y += this.warpOut[1];
@@ -4541,8 +4399,8 @@ export class Live2DWebGLRenderer {
           break;
         }
         case Role.CLOTH_SWAY: {
-          // Ride the EXACT unified 4x4 Bezier skirt cloth field so panels, gold trim,
-          // petticoats, apron, frills, and whale badge stay 100% locked with zero sliding!
+          // Sample the shared 4x4 Bézier skirt field so panels, gold trim,
+          // petticoats and the apron follow the same pose.
           if (anchors.hasSkirtBounds) {
             const su = Math.max(0, Math.min(1, (bx0 - anchors.skirtX) / anchors.skirtW));
             const sv = Math.max(0, Math.min(1, (by0 - anchors.skirtY) / anchors.skirtH));
@@ -4657,44 +4515,35 @@ export class Live2DWebGLRenderer {
         }
         case Role.ARM_LIMB: {
           // All arm sub-parts (arm, puff, cuff, hand) share the exact shoulder pivot & armV!
-          const armParam = isLeftArm ? p.ParamArmL : p.ParamArmR;
-          const breathSwing = (breath - 0.5) * 0.048 * (isLeftArm ? -1 : 1);
-          const physicsSwing = skirtTurn * 0.058;
-          const sw = this.armSwing;
-          const manualSwing = armParam * (armParam > 0 ? sw.out : sw.in) * (isLeftArm ? -1 : 1);
-          const armV = Math.max(0, Math.min(1, (by0 - armTopY) / armH));
           const drape = part.meta.drape;
           // Loose sleeve cloth (drape weight) swings on its own and keeps hanging while the arm turns;
           // without a drape map the whole lower arm sways a little as before.
-          const drapeW = drape
-            ? sampleDrape(
-                drape,
-                (bx0 - part.meta.bounds.x) / part.meta.bounds.w,
-                (by0 - part.meta.bounds.y) / part.meta.bounds.h
-              )
-            : 0;
+          const drapeW = part.drapeWeights
+            ? part.drapeWeights[i / 2]
+            : drape
+              ? sampleDrape(
+                  drape,
+                  (bx0 - part.meta.bounds.x) / part.meta.bounds.w,
+                  (by0 - part.meta.bounds.y) / part.meta.bounds.h
+                )
+              : 0;
           if (drape) {
             if (drapeW > 0) {
-              const amp = drape.amp ?? 30;
-              const idle =
-                Math.sin(timeSec * 1.35 + part.hashPhase * 2.7) * 0.06 +
-                Math.sin(timeSec * 0.83 + 1.3) * 0.04;
-              const swing =
-                (p.ParamRibbonSway * 0.8 + p.ParamSkirtSway * 0.35 + idle) * amp * drapeW;
+              const swing = drapeOffset * drapeW;
               x += swing;
               y -= Math.abs(swing) * 0.16 * drapeW;
             }
           } else {
+            const armV = Math.max(0, Math.min(1, (by0 - armTopY) / armH));
             x += p.ParamRibbonSway * 9.5 * Math.pow(armV, 1.65);
           }
 
-          let armAngle = breathSwing + physicsSwing + manualSwing;
-          if (sw.keepInFrame) {
-            // Positive = outward; eased so the hand stops at the canvas edge instead of leaving it.
-            const dir = isLeftArm ? -1 : 1;
-            const outward = armAngle * dir;
-            if (outward > 0)
-              armAngle = easeOutward(outward, this.armOutLimit[isLeftArm ? 0 : 1]) * dir;
+          const follow = part.meta.followBody;
+          if (follow === 1 && drapeW === 0) {
+            this.evalBodyPointInPlace(x, y, 1, true);
+            x = this.tmpX;
+            y = this.tmpY;
+            break;
           }
           // Gravity: the hem takes only part of the arm's turn, so it keeps hanging down.
           const preX = x;
@@ -4705,14 +4554,6 @@ export class Live2DWebGLRenderer {
           const armLocalX = swungX - armShX;
           const armLocalY = swungY - armShY;
 
-          this.evalBodyPointInPlace(armShX, armShY, 1.0, true);
-          const liveShX = this.tmpX;
-          const liveShY = this.tmpY;
-          const shUwRaw = (this.fBodyPivotY - armShY) / this.fUpperSpan;
-          const shUw = shUwRaw < 0 ? 0 : shUwRaw > 1.05 ? 1.05 : shUwRaw;
-          const shRollW = 0.32 + 0.68 * shUw;
-          const shRoll =
-            bzRad * 0.52 * (shRollW < 1 ? shRollW : 1) * (this.poseSpan ? BODY_ROLL_SWING : 1);
           this.rotate2DInPlace(armLocalX, armLocalY, 0, 0, shRoll * (1 - 0.5 * drapeW));
           x = liveShX + this.tmpX;
           y = liveShY + this.tmpY;
@@ -4721,7 +4562,6 @@ export class Live2DWebGLRenderer {
           // hanging rigidly from the shoulder while the chest turns away beneath the hand.
           // The part touching the body does not turn about the shoulder either (that would slide
           // the hand across the chest); loose hem cloth keeps its own swing and half its hang.
-          const follow = part.meta.followBody;
           if (follow) {
             const own = 1 - follow * (1 - drapeW);
             this.evalBodyPointInPlace(
@@ -4743,6 +4583,12 @@ export class Live2DWebGLRenderer {
           break;
         }
         case Role.CHEST_ACCESSORY: {
+          if (fittedPanel) {
+            this.evalBodyPointInPlace(x, y, 1, true);
+            x = this.tmpX;
+            y = this.tmpY;
+            break;
+          }
           x += (u - 0.5) * breath * 2.8;
           const depthScale = part.isBackLayer ? 0.94 : 1.04;
           this.evalBodyPointInPlace(x, y, depthScale, true);
@@ -4798,13 +4644,6 @@ export class Live2DWebGLRenderer {
             );
           } else {
             this.applyHeadTransformInPlace(this.tmpX, this.tmpY, parallaxX, -0.22, 0.045);
-            if (this.hangSpan) {
-              this.relaxHairInPlace(by0);
-            } else {
-              const drop = Math.max(0, by0 - rootY);
-              this.tmpX += drop * this.fSinHeadRoll * v * 0.45;
-              this.tmpY += drop * (1 - this.fCosHeadRoll) * v * 0.45;
-            }
           }
           x = this.tmpX;
           y = this.tmpY;
@@ -4824,7 +4663,16 @@ export class Live2DWebGLRenderer {
         }
         case Role.BACK_HAIR_WARP: {
           if (part.strand && part.strandAt) {
-            part.strand.map(bx0, by0, part.strandAt[i >> 1], this.xy);
+            const at = part.strandAt[i >> 1];
+            if (this.skull.rear.active) {
+              part.strand.mapBound(bx0, by0, at, i, this.xy);
+              this.drapeRear(this.xy[0], this.xy[1], bx0, by0);
+              part.strand.takeUp(at, this.xy, i);
+              x = this.tmpX + this.xy[0];
+              y = this.tmpY + this.xy[1];
+              break;
+            }
+            part.strand.map(bx0, by0, at, this.xy);
             x = this.xy[0];
             y = this.xy[1];
           } else if (this.layers.strands.length) {
@@ -4854,25 +4702,7 @@ export class Live2DWebGLRenderer {
           const layer = part.meta.globeLayer;
           const globeW = this.skull.active && !layer ? this.globeWeights(part) : null;
           if (this.skull.active && (part.strand || (layer && layer !== 'fill'))) {
-            // Globe base and outline: the round outline stays on the head (it moves as the
-            // side locks lying along it do); from the jaw down it hands over to the hanging
-            // lengths' motion. The fill above them rolls with the back of the head.
-            const below = Math.max(
-              0,
-              Math.min(
-                1,
-                (by0 - this.fNeckBase0Y + 0.6 * this.poseSpan) / (BACK_HAND_OVER * this.poseSpan)
-              )
-            );
-            const w = below * below * (3 - 2 * below);
-            const bx = this.tmpX,
-              by = this.tmpY;
-            const role = this.skullRole;
-            this.skullRole = Role.HAIR_SIDE;
-            this.applyHeadTransformInPlace(x, y, 0, 0, 0);
-            this.skullRole = role;
-            this.tmpX += (bx - this.tmpX) * w;
-            this.tmpY += (by - this.tmpY) * w;
+            this.blendHairRim(x, y, by0, layer === 'behind');
           }
           if (globeW) {
             // The globe: the outline keeps its place on the head; inside, the hair turns by
@@ -4889,14 +4719,16 @@ export class Live2DWebGLRenderer {
               by = this.tmpY;
             const role = this.skullRole;
             this.skullRole = Role.HAIR_SIDE;
+            this.skull.outline = true;
             this.applyHeadTransformInPlace(x, y, 0, 0, 0);
+            this.skull.outline = false;
             this.skullRole = role;
             const rx = this.tmpX,
               ry = this.tmpY;
             this.tmpX = rx + (bx - rx) * w;
             this.tmpY = ry + (by - ry) * w;
           }
-          this.relaxHairInPlace(by0);
+          this.relaxHairInPlace(by0, bx0);
           x = this.tmpX;
           y = this.tmpY;
           break;
@@ -5003,20 +4835,14 @@ export class Live2DWebGLRenderer {
           x += this.warpOut[0];
           y += this.warpOut[1];
           const chinLock = 1 - Math.pow(Math.max(0, (v - 0.58) / 0.42), 1.5) * 0.68;
+          this.skull.fairing = true;
           this.applyHeadTransformInPlace(x, y, 0.42 * chinLock, 0.36 * chinLock, 0.055);
+          this.skull.fairing = false;
           x = this.tmpX;
           y = this.tmpY;
           break;
         }
         case Role.FACE_EXTRA: {
-          const fb = this.layers.faceBase?.meta.bounds;
-          if (fb && fb.w > 0 && fb.h > 0) {
-            const fu = Math.max(0, Math.min(1, (x - fb.x) / fb.w));
-            const fv = Math.max(0, Math.min(1, (y - fb.y) / fb.h));
-            evalCubicWarpDeltaInto(fu, fv, this.faceWarpDx, this.faceWarpDy, this.warpOut);
-            x += this.warpOut[0];
-            y += this.warpOut[1];
-          }
           this.applyHeadTransformInPlace(x, y, 0.45, 0.38, 0.05);
           x = this.tmpX;
           y = this.tmpY;
@@ -5046,12 +4872,13 @@ export class Live2DWebGLRenderer {
         case Role.EYE_SCLERA: {
           const open = isLeftPart ? openL : openR;
           const smile = isLeftPart ? smileL : smileR;
-          const eyeCy = b.y + b.h * 0.58;
+          const eyeCy = this.fLashBend ? this.shutLineY(isLeftPart, x, open) : b.y + b.h * 0.58;
           const lidScaleY = 0.05 + Math.max(0.04, open) * 0.95;
           y = eyeCy + (y - eyeCy) * lidScaleY;
           if (smile > 0.01 && v > 0.5) {
             const arch = evalBezierPath1D(u, 0, 1.0, 1.0, 0);
-            y -= smile * 4.2 * arch * ((v - 0.5) / 0.5);
+            const room = lid.lowerLift;
+            y -= smile * 4.2 * arch * ((v - 0.5) / 0.5) * room;
           }
           const sideSign = isLeftPart ? 1 : -1;
           x = boxCx + (x - boxCx) * (1 - Math.max(0, -axFlat * sideSign) * 0.1);
@@ -5185,16 +5012,38 @@ export class Live2DWebGLRenderer {
             // the lash's arc flattens into the shut lid; the band thins as it closes, and the
             // strands hanging below the lid shorten most.
             const sc = this.partMap.get(isLeftPart ? 'eye_L_sclera' : 'eye_R_sclera')!.meta.bounds;
-            const eyeCy = sc.y + sc.h * 0.58;
+            const eyeCy = this.shutLineY(isLeftPart, x, open);
             const lidScaleY = 0.05 + Math.max(0.04, open) * 0.95;
-            // Past the white's corners the lid does not move: the wing stays as drawn.
-            const reach = Math.max(0, 1 - this.lidOutside(isLeftPart, x) / 10);
+            // Past the white's corners the lid's motion dies out slowly, so neither the strands
+            // toward the nose nor the outer wing break off the shut lid at an angle.
+            const inner = (x - (sc.x + sc.w / 2)) * this.lidInnerSide(isLeftPart) > 0;
+            const shut = this.layout.projectLids ? smoothstep01(0.5, 1, closeAmt) : 0;
+            const follow = !this.layout.projectLids
+              ? Math.max(0, 1 - this.lidOutside(isLeftPart, x) / 10)
+              : inner
+                ? 1 - smoothstep01(0, 34, this.lidOutside(isLeftPart, x))
+                : open > 1
+                  ? Math.max(0, 1 - this.lidOutside(isLeftPart, x) / 10)
+                  : 1 - smoothstep01(0, 44, this.lidOutside(isLeftPart, x));
+            // Shut, the strands fanned out at both corners fold into the one line of the lid.
+            const reach = follow + (1 - follow) * shut;
             const c = Math.min(1, closeAmt) * reach;
-            const thin = y < lid0 ? 1 - 0.4 * c : 1 - 0.62 * c;
+            // It tapers from well inside the corner, or the band would end in a step there.
+            const fold =
+              shut * (y < lid0 ? smoothstep01(0.7, 1.6, this.lidAcross(isLeftPart, x)) : 1);
+            const open0 =
+              (y < lid0 ? 1 - 0.4 * c : 1 - 0.62 * c) *
+              (1 - 0.45 * shut * this.lidAway(isLeftPart));
+            const thin = open0 + (0.05 - open0) * fold;
             // Near shut, reach on down over what is left of the white, so none shows under it.
             const whiteLeft = (this.lidYAt(isLeftPart, x, true) - lid0) * lidScaleY;
             const cover = whiteLeft * smoothstep01(0.6, 1, c);
-            y = lid0 + ((lid0 - eyeCy) * (lidScaleY - 1) + cover) * reach + (y - lid0) * thin;
+            const lifted =
+              lid0 + ((lid0 - eyeCy) * (lidScaleY - 1) + cover) * reach + (y - lid0) * thin;
+            y =
+              lid.fold > 0
+                ? lid.upperY(sc, x, y, this.lidAcross(isLeftPart, x), eyeCy, lifted)
+                : lifted;
           } else {
             const dropCurve = evalBezierPath1D(u, 0.55, 1.12, 1.12, 0.55);
             y += (closeAmt * 18.0 * dropCurve - wideAmt * 4.5 * dropCurve) * anchors.eyeBlinkScale;
@@ -5223,13 +5072,14 @@ export class Live2DWebGLRenderer {
             // narrows or smiles.
             const open = isLeftPart ? openL : openR;
             const sc = this.partMap.get(isLeftPart ? 'eye_L_sclera' : 'eye_R_sclera')!.meta.bounds;
-            const eyeCy = sc.y + sc.h * 0.58;
+            const eyeCy = this.shutLineY(isLeftPart, x, open);
             const lidScaleY = 0.05 + Math.max(0.04, open) * 0.95;
             let dy = (bot0 - eyeCy) * (lidScaleY - 1);
             const vs = (bot0 - sc.y) / sc.h;
             if (smile > 0.01 && vs > 0.5) {
               const us = Math.max(0, Math.min(1, (x - sc.x) / sc.w));
-              dy -= smile * 4.2 * evalBezierPath1D(us, 0, 1.0, 1.0, 0) * ((vs - 0.5) / 0.5);
+              const room = lid.lowerLift;
+              dy -= smile * 4.2 * evalBezierPath1D(us, 0, 1.0, 1.0, 0) * ((vs - 0.5) / 0.5) * room;
             }
             const reach = Math.max(0, 1 - this.lidOutside(isLeftPart, x) / 10);
             y += dy * reach - smile * 4.2 * arch * (1 - reach);
@@ -5297,6 +5147,14 @@ export class Live2DWebGLRenderer {
           break;
         }
         case Role.MOUTH_CLOSED: {
+          this.skull.restY = by0;
+          if (seam) {
+            this.lips.place(seam, true, x, y, u, v, this.xy);
+            this.applyHeadTransformInPlace(this.xy[0], this.xy[1], 0.76, 0.7, 0.05, true);
+            x = this.tmpX;
+            y = this.tmpY;
+            break;
+          }
           const cornerCurve = evalBezierPath1D(u, 1.0, -0.15, -0.15, 1.0);
           const widthFactor = Math.max(
             0.45,
@@ -5331,6 +5189,13 @@ export class Live2DWebGLRenderer {
           break;
         }
         case Role.MOUTH_CAVITY: {
+          if (seam) {
+            this.lips.place(seam, false, x, y, u, v, this.xy);
+            this.applyHeadTransformInPlace(this.xy[0], this.xy[1], 0.76, 0.7, 0.05, true);
+            x = this.tmpX;
+            y = this.tmpY;
+            break;
+          }
           this.mouthShapeInPlace(role, b, x, y, u, v);
           if (part.lineDist && this.fMouthLine) this.keepMouthLineInPlace(part, i, role, b, x, y);
           x = this.tmpX;
@@ -5419,7 +5284,9 @@ export class Live2DWebGLRenderer {
               by0,
               anchors,
               p,
-              part.meta.strandGroup ? b.x + b.w / 2 : NaN
+              strandGroupX(part.meta.strandGroup, b),
+              part.meta.group === 'accessory' ? [b.x + b.w / 2, b.y + b.h / 2] : undefined,
+              part.meta.id
             );
             x = this.tmpX;
             y = this.tmpY;
@@ -5460,7 +5327,9 @@ export class Live2DWebGLRenderer {
               by0,
               anchors,
               p,
-              part.meta.strandGroup ? b.x + b.w / 2 : NaN
+              strandGroupX(part.meta.strandGroup, b),
+              part.meta.group === 'accessory' ? [b.x + b.w / 2, b.y + b.h / 2] : undefined,
+              part.meta.id
             );
             x = this.tmpX;
             y = this.tmpY;
@@ -5510,8 +5379,8 @@ export class Live2DWebGLRenderer {
           break;
         }
         case Role.PROP_HAND: {
-          // Held props follow their side's arm sway, breathing bob, and body-turn parallax (1.0 like ARM_LIMB)
-          const isRightHand = part.sideSign !== 0 ? part.sideSign < 0 : rootX < this.fHeadBase0X;
+          // Held props (steaming rice bowl, stainless-steel rice basin) follow arm sway + breathing bob
+          const isRightHand = rootX < this.fHeadBase0X;
           const armSwing = isRightHand ? p.ParamArmR : p.ParamArmL;
           const bob = Math.sin(timeSec * 2.2 + part.hashPhase * 3.1) * 3.4 - this.fBreath * 3.2;
           const sway =
@@ -5526,7 +5395,7 @@ export class Live2DWebGLRenderer {
           this.evalBodyPointInPlace(
             this.tmpX + sway + armSwing * 10,
             this.tmpY + bob - Math.abs(armSwing) * 4,
-            1.0,
+            0.45,
             true
           );
           x = this.tmpX;
@@ -5558,6 +5427,13 @@ export class Live2DWebGLRenderer {
         }
       }
 
+      if (fittedPanel && by0 <= fittings.buckle[1] + 2.92 * this.poseSpan) {
+        this.warpOut[0] = x;
+        this.warpOut[1] = y;
+        this.bodice.attach(bx0, by0, this.warpOut, role === Role.BODY_INNER, carriesPlush);
+        x = this.warpOut[0];
+        y = this.warpOut[1];
+      }
       if (
         this.neckJoin &&
         (role === Role.BODY_INNER || role === Role.NECK_SHADOW || role === Role.FACE_BASE)
@@ -5633,8 +5509,8 @@ export class Live2DWebGLRenderer {
     part.lastMetaOpacity = part.meta.opacity;
   }
 
-  /** Draws a clipping part's coverage into the clip texture and binds it for the next draw. */
-  private drawClipMask(maskPart: LoadedPart, w: number, h: number, invert = false): void {
+  /** One mask target shared by the eye clips and successive cast shadows. */
+  private beginMask(w: number, h: number): void {
     const gl = this.gl;
     if (!this.clipFbo || !this.clipTex || this.clipW !== w || this.clipH !== h) {
       if (!this.clipTex) this.clipTex = gl.createTexture();
@@ -5643,8 +5519,8 @@ export class Live2DWebGLRenderer {
       this.cachedTexUnit = 1;
       gl.bindTexture(gl.TEXTURE_2D, this.clipTex);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
       gl.bindTexture(gl.TEXTURE_2D, null);
@@ -5659,12 +5535,15 @@ export class Live2DWebGLRenderer {
     this.setColorMask(true);
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT);
-    this.drawPartMesh(maskPart, 1, 0, 0, 0, 4);
+  }
+
+  private bindMask(inverse = false): void {
+    const gl = this.gl;
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.activeTexture(gl.TEXTURE1);
     this.cachedTexUnit = 1;
     gl.bindTexture(gl.TEXTURE_2D, this.clipTex);
-    gl.uniform1i(this.uUseClip, invert ? 2 : 1);
+    gl.uniform1i(this.uUseClip, inverse ? 2 : 1);
   }
 
   /** Unbinds the clip texture, so the next mask can be drawn into it. */
@@ -5731,9 +5610,9 @@ export class Live2DWebGLRenderer {
       const prof = this.skull.profile;
       if (prof) {
         for (let i = 0; i < 24; i++) {
-          this.skull.edgesAtInPlace(prof.top + ((prof.bot - prof.top) * i) / 23);
-          this.faceEdgeData[i * 2] = this.skull.edgeL;
-          this.faceEdgeData[i * 2 + 1] = this.skull.edgeR;
+          const [el, er] = this.skull.edgesAt(prof.top + ((prof.bot - prof.top) * i) / 23);
+          this.faceEdgeData[i * 2] = el;
+          this.faceEdgeData[i * 2 + 1] = er;
         }
         gl.uniform2fv(this.uFaceEdge, this.faceEdgeData);
         gl.uniform3f(this.uFaceRows, prof.top, prof.bot, 1);
@@ -5768,6 +5647,7 @@ export class Live2DWebGLRenderer {
       if (this.cachedBoundTexture !== part.texture) {
         gl.bindTexture(gl.TEXTURE_2D, part.texture);
         this.cachedBoundTexture = part.texture;
+        this.sampling.use(gl, part.sampling);
       }
       if (!this.cachedTexUniformBound) {
         gl.uniform1i(this.uTex, 0);
@@ -5784,10 +5664,13 @@ export class Live2DWebGLRenderer {
       gl.uniform1f(this.uOpacity, opacity);
       this.cachedOpacity = opacity;
     }
-    const alphaCutoff = (mode === 2 || mode === 4) && part.role === Role.MOUTH_CAVITY ? 0.12 : 0.32;
-    if (this.cachedAlphaCutoff !== alphaCutoff) {
-      gl.uniform1f(this.uAlphaCutoff, alphaCutoff);
-      this.cachedAlphaCutoff = alphaCutoff;
+    const cutoff =
+      (mode === 2 || mode === 4) && part.role === Role.MOUTH_CAVITY
+        ? this.layout.cavityCutoff
+        : 0.32;
+    if (this.cachedAlphaCutoff !== cutoff) {
+      gl.uniform1f(this.uAlphaCutoff, cutoff);
+      this.cachedAlphaCutoff = cutoff;
     }
     if (this.cachedLedGlow !== ledGlow) {
       gl.uniform1f(this.uLedGlow, ledGlow);
@@ -5801,10 +5684,51 @@ export class Live2DWebGLRenderer {
       gl.uniform1f(this.uSparkleBoost, sparkleBoost);
       this.cachedSparkleBoost = sparkleBoost;
     }
+    const seam = this.renderConfig.lipSeam;
+    if (seam && mode === 0 && (part.meta.id === seam.lip || part.meta.id === seam.cavity)) {
+      const border = part.meta.id === seam.lip;
+      mode = border ? 9 : 8;
+      this.lips.use(gl, seam, border);
+    }
     if (this.cachedMode !== mode) {
       gl.uniform1i(this.uMode, mode);
       this.cachedMode = mode;
     }
+    const globe = this.renderConfig.backHairGlobe;
+    const cord = this.renderConfig.cordBridge;
+    this.cordMaterial.layer(gl, part.meta.bounds, cord?.part === part.meta.id ? cord : undefined);
+    this.hairMaterial.layer(
+      gl,
+      part.meta.bounds,
+      globe?.finish?.[part.meta.id],
+      this.napeActive && part.meta.globeLayer && part.meta.globeLayer !== 'line'
+        ? globe?.nape
+        : undefined
+    );
+    const lid = part.sideSign >= 0 ? this.lidL : this.lidR;
+    const shade =
+      lid.shade > 0 && (part.role === Role.EYE_SCLERA || followsGaze(part.role)) ? lid.shade : 0;
+    if (this.lidShade !== shade) {
+      gl.uniform1f(this.uLidShade, shade);
+      this.lidShade = shade;
+    }
+    let feather = false;
+    if (lid.taper > 0 && part.role === Role.EYE_LASHES_UPPER) {
+      const left = part.sideSign >= 0;
+      const eye = this.lidEdges(left)?.part.meta.bounds;
+      if (eye) {
+        // The fine inner tips would otherwise become long hairlines once the lash is flat.
+        const b = part.meta.bounds;
+        const side = this.lidInnerSide(left);
+        const start = eye.x + eye.w * (0.5 + side * 0.394);
+        const scale = side / (eye.w * 0.22);
+        const low = (eye.y - b.y + eye.h * 0.135) / b.h;
+        gl.uniform4f(this.uLashFold, scale * b.w, scale * (b.x - start), low, lid.taper);
+        feather = true;
+      }
+    }
+    if (!feather && this.lashFoldActive) gl.uniform4f(this.uLashFold, 0, 0, 0, 0);
+    this.lashFoldActive = feather;
     let vClipX = -1;
     let vClipY = 0;
     if (mode === 0 && part.role === Role.MOUTH_TONGUE_OUT) {
@@ -5818,11 +5742,24 @@ export class Live2DWebGLRenderer {
       this.cachedVClipY = vClipY;
     }
 
+    const count = this.cullEmpty && mode !== 5 ? part.paintedCount : part.indexCount;
+    const offset = count === part.indexCount ? 0 : part.triangles.byteLength;
     if (mode === 1) {
       gl.drawElements(gl.LINES, part.wireIndexCount, gl.UNSIGNED_SHORT, 0);
     } else {
-      gl.drawElements(gl.TRIANGLES, part.indexCount, gl.UNSIGNED_SHORT, 0);
+      gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_SHORT, offset);
+      if (mode === 0 && this.hairMaterial.under(gl)) {
+        const src = this.cachedBlendSrc,
+          dst = this.cachedBlendDst;
+        this.setBlend(true, gl.ONE_MINUS_DST_ALPHA, gl.ONE);
+        gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_SHORT, offset);
+        this.setBlend(true, src, dst);
+      }
     }
+  }
+
+  public getManifest(): RigManifest | null {
+    return this.manifest;
   }
 
   public render(
@@ -5836,22 +5773,13 @@ export class Live2DWebGLRenderer {
     const anchors = this.anchors;
     if (!manifest || !anchors || this.parts.length === 0) return;
 
-    const dpr = Math.min(
-      this.canvas.ownerDocument.defaultView?.devicePixelRatio || window.devicePixelRatio || 1,
-      2
-    );
-    const displayW =
-      sizeOverride && Number.isFinite(sizeOverride.width) && sizeOverride.width > 0
-        ? Math.max(1, Math.round(sizeOverride.width))
-        : Math.max(1, Math.floor(this.canvas.clientWidth * dpr));
-    const displayH =
-      sizeOverride && Number.isFinite(sizeOverride.height) && sizeOverride.height > 0
-        ? Math.max(1, Math.round(sizeOverride.height))
-        : Math.max(1, Math.floor(this.canvas.clientHeight * dpr));
-    if (this.canvas.width !== displayW || this.canvas.height !== displayH) {
-      this.canvas.width = displayW;
-      this.canvas.height = displayH;
-    }
+    this.sampling.resize(this.canvas, this.renderConfig.sampling, sizeOverride);
+    const displayW = gl.drawingBufferWidth,
+      displayH = gl.drawingBufferHeight;
+    if (!displayW || !displayH) return;
+    this.cullEmpty =
+      options.zoom * Math.min(displayW / manifest.canvasWidth, displayH / manifest.canvasHeight) >=
+      0.66;
 
     this.setStencilTest(false);
     this.setColorMask(true);
@@ -5963,28 +5891,43 @@ export class Live2DWebGLRenderer {
           Math.sin(pitch) * ly +
           Math.cos(yaw) * Math.cos(pitch) * lz
       );
-      castX = -lx / ndl;
-      castY = -ly / ndl;
-      castSoft = lz / ndl;
+      castSoft = lightReach(lz, ndl, light.maxReach);
+      const scaled = light.maxReach !== undefined && ndl < lz;
+      castX = scaled ? -lx * (castSoft / lz) : -lx / ndl;
+      castY = scaled ? -ly * (castSoft / lz) : -ly / ndl;
     }
-    const mainFringe = this.renderConfig.frontHairUnified ? isMainFringePiece : isMainFringe;
-    const fringe = this.fringeFrame.scan(layers.fringe, liveAlpha, mainFringe);
+    this.napeActive = false;
+    if (this.renderConfig.backHairGlobe?.nape && this.poseSpan) {
+      const face = this.partMap.get('face_base');
+      if (face?.grid) {
+        this.napeActive = true;
+        // Centre the local shadow between the moving jaw and the base of the skull.
+        sampleGridInto(face.grid, this.fHeadBase0X, this.fHeadBase0Y, this.napePivot);
+        const dx = this.poseSpan * 0.36 * this.fTurnX;
+        this.hairMaterial.frame(
+          gl,
+          this.napePivot[0] - dx * this.fCosHeadRoll,
+          this.napePivot[1] - dx * this.fSinHeadRoll,
+          this.fCosHeadRoll / this.poseSpan,
+          this.fSinHeadRoll / this.poseSpan
+        );
+      }
+    }
+    const fringe = this.fringeFrame.scan(layers.fringe, liveAlpha, isMainFringe);
     const fringeLast = fringe.overPassAfter >= 0 ? layers.fringe[fringe.overPassAfter] : null;
+    let lastMask: LoadedPart | null = null;
 
     for (const part of this.parts) {
-      if (!isDrawn(liveAlpha(part))) continue;
-      // A mask-only part is drawn only into other parts' clip masks.
-      if (part.meta.maskOnly) continue;
+      if (part.meta.maskOnly || !isDrawn(liveAlpha(part))) continue;
 
       // The tongue-out layer is cut along its own root line (u_vClip), never by a clip part.
       const clipBy = part.role === Role.MOUTH_TONGUE_OUT ? undefined : part.meta.clipBy;
-      const invertClip = part.meta.clipInvert === true;
-      const clipMask = clipBy ? this.partMap.get(clipBy) : undefined;
-      const maskShown = !!clipMask && clipMask.meta.visible && clipMask.liveOpacity > 0.01;
-      // Inverted with no mask showing: nothing is cut away, so the part is drawn whole.
-      if (clipBy && (maskShown || !invertClip)) {
-        if (clipMask && maskShown) {
-          const maskPart = clipMask;
+      const inverse = part.meta.clipInvert === true;
+      const maskPart = clipBy ? this.partMap.get(clipBy) : undefined;
+      const visibleMask = maskPart && maskPart.meta.visible && maskPart.liveOpacity > 0.01;
+      // Without a visible mask an inverse cutout covers the whole artwork.
+      if (clipBy && (visibleMask || !inverse)) {
+        if (visibleMask) {
           if (!this.skull.active) {
             this.setStencilTest(true);
             gl.clear(gl.STENCIL_BUFFER_BIT);
@@ -5994,7 +5937,7 @@ export class Live2DWebGLRenderer {
             this.drawPartMesh(maskPart, 1, 0, 0, 0, 2);
 
             this.setColorMask(true);
-            gl.stencilFunc(invertClip ? gl.NOTEQUAL : gl.EQUAL, 1, 0xff);
+            gl.stencilFunc(inverse ? gl.NOTEQUAL : gl.EQUAL, 1, 0xff);
             gl.stencilOp(gl.KEEP, gl.KEEP, gl.KEEP);
             this.drawPartMesh(
               part,
@@ -6009,7 +5952,13 @@ export class Live2DWebGLRenderer {
             // The mask's coverage goes into a screen-sized texture and the clipped part is
             // multiplied by it, so it ends exactly as softly as the mask does (an iris at
             // the corner of the eye white has no stair steps along the cut).
-            this.drawClipMask(maskPart, displayW, displayH, invertClip);
+            // The iris and its highlights share the same mask this frame.
+            if (lastMask !== maskPart) {
+              this.beginMask(displayW, displayH);
+              this.drawPartMesh(maskPart, 1, 0, 0, 0, 4);
+              lastMask = maskPart;
+            }
+            this.bindMask(inverse);
             // A collar-pinned neck's jaw shadow multiplies what it falls on, so it only
             // darkens the skin, and the collar when the chin dips onto it.
             // Parts that ask for it (blend: 'multiply') are drawn the same way.
@@ -6050,17 +5999,31 @@ export class Live2DWebGLRenderer {
         }
       }
 
+      // The hemisphere turns out from under the locks on the near side. Source-atop
+      // masks the old seams on the inside without widening the silhouette.
+      if (part === layers.backHairLast && this.renderConfig.backHairGlobe?.cover) {
+        const back = layers.backHairDome;
+        const strength = smoothstep01(0.006, 0.365, Math.abs(this.fTurnX));
+        if (back && isDrawn(liveAlpha(back)) && strength > 0) {
+          this.setBlend(true, gl.DST_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+          this.hairMaterial.surface(gl, this.fTurnX);
+          this.drawPartMesh(back, strength * back.liveOpacity, 0, 0, 0, 0);
+          this.hairMaterial.surface(gl, 0);
+          this.setBlend(true, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+        }
+      }
       // The head's shadow on the back hair: drawn right after the back hair and only inside
       // it, from the live face, side locks and bangs, so it moves with the front hair.
       const backShadow = this.renderConfig.backHairShadow;
       if (backShadow && part === layers.backHairLast && layers.backHairCasters.length) {
         const depth = light ? backShadow.depth : undefined;
+        if (light?.softCast) lastMask = null;
         this.drawCastShadow(
           layers.backHairUnder,
           layers.backHairCasters,
           backShadow.alpha,
           depth ? backShadow.soft * castSoft : backShadow.soft,
-          BACK_HAIR_SHADOW_COLOR,
+          backShadow.color ?? BACK_HAIR_SHADOW_COLOR,
           (caster, out) => {
             if (!depth) {
               out[0] = backShadow.offsetX;
@@ -6084,12 +6047,13 @@ export class Live2DWebGLRenderer {
       // body and only on it, so the jaw and the side locks shade the neck as the head turns.
       const neckShadow = light ? this.renderConfig.neckShadow : undefined;
       if (neckShadow && part.role === Role.BODY_INNER && layers.backHairCasters.length) {
+        if (light?.softCast) lastMask = null;
         this.drawCastShadow(
           [part],
           layers.backHairCasters,
           neckShadow.alpha,
           neckShadow.soft * castSoft,
-          FRINGE_SHADOW_COLOR,
+          neckShadow.color ?? FRINGE_SHADOW_COLOR,
           (caster, out) => {
             const d =
               caster.role === Role.FACE_BASE
@@ -6105,56 +6069,125 @@ export class Live2DWebGLRenderer {
         );
       }
 
-      // The fringe's shadow on the forehead: drawn right after the face and only inside it.
+      // The fringe casts only inside the face. For separated locks, accumulate
+      // their associated coverage before tinting. Stamping the stencil on the
+      // first nonzero sample would cut a bright seam into the overlap.
       if (part.role === Role.FACE_BASE && fringe.active) {
-        this.setStencilTest(true);
-        gl.clear(gl.STENCIL_BUFFER_BIT);
-        this.setColorMask(false);
-        gl.stencilFunc(gl.ALWAYS, 1, 0xff);
-        gl.stencilOp(gl.KEEP, gl.KEEP, gl.REPLACE);
-        this.drawPartMesh(part, 1, 0, 0, 0, 2);
-
-        this.setColorMask(true);
-        gl.stencilFunc(gl.EQUAL, 1, 0xff);
-        gl.stencilOp(gl.KEEP, gl.KEEP, gl.KEEP);
         const shadow = this.renderConfig.bangsShadow;
-        // Leaning in brings the fringe nearer, so its shadow falls a little further.
+        const joined = shadow.singleLayer;
+        if (joined) {
+          lastMask = null;
+          this.beginMask(displayW, displayH);
+        } else {
+          this.setStencilTest(true);
+          gl.clear(gl.STENCIL_BUFFER_BIT);
+          this.setColorMask(false);
+          gl.stencilFunc(gl.ALWAYS, 1, 0xff);
+          gl.stencilOp(gl.KEEP, gl.KEEP, gl.REPLACE);
+          this.drawPartMesh(part, 1, 0, 0, 0, 2);
+          this.setColorMask(true);
+          gl.stencilFunc(gl.EQUAL, 1, 0xff);
+          gl.stencilOp(gl.KEEP, gl.KEEP, gl.KEEP);
+        }
+        const [red, green, blue] = shadow.color ?? FRINGE_SHADOW_COLOR;
+        gl.uniform3f(this.uShadowCol, red, green, blue);
         const reach = 1 + this.bodyShift.lean * 0.13;
         const lit = light && shadow.depth !== undefined;
         const shadowX = (lit ? castX * shadow.depth! : -axNorm * 4.5) * reach;
         const shadowY = (lit ? castY * shadow.depth! : shadow.offsetY) * reach;
         for (const caster of layers.fringe) {
           if (!drivesFringeEffects(liveAlpha(caster))) continue;
-          // One layer casting alone keeps overlapping strands from doubling the shadow.
-          if (fringe.mainCastsAlone && !mainFringe(caster)) continue;
+          if (fringe.mainCastsAlone && !isMainFringe(caster)) continue;
+          // The light stays in scene space. The shift across the forehead
+          // belongs to the lock, so it rolls and foreshortens with the skull.
+          const inset = shadow.inset?.[caster.meta.id];
+          const wrap = typeof inset === 'number' ? inset * Math.cos(this.fTurnX * TURN_RAD) : 0;
           this.drawPartMesh(
             caster,
-            fringeShadowAlpha(shadow.alpha, caster.liveOpacity),
+            fringeShadowAlpha(joined ? 1 : shadow.alpha, caster.liveOpacity),
             0,
             0,
             0,
-            3,
-            shadowX,
-            shadowY
+            joined ? 6 : 3,
+            shadowX + wrap * this.fCosHeadRoll,
+            shadowY + wrap * this.fSinHeadRoll
           );
         }
-        this.setStencilTest(false);
+        if (joined) {
+          this.bindMask();
+          const radius =
+            (shadow.soft ?? 0) *
+            castSoft *
+            options.zoom *
+            Math.min(displayW / manifest.canvasWidth, displayH / manifest.canvasHeight);
+          gl.uniform4f(this.uCast, 1 / displayW, 1 / displayH, 0, 0);
+          gl.uniform2f(this.uCastStep, radius / displayW, radius / displayH);
+          this.drawPartMesh(part, fringeShadowAlpha(shadow.alpha, part.liveOpacity), 0, 0, 0, 7);
+          this.endClip();
+        } else {
+          this.setStencilTest(false);
+        }
       }
 
       // Brows and lashes showing faintly through the fringe: once, after its last drawn layer.
       if (part === fringeLast) {
-        this.setStencilTest(true);
-        gl.clear(gl.STENCIL_BUFFER_BIT);
-        this.setColorMask(false);
-        gl.stencilFunc(gl.ALWAYS, 1, 0xff);
-        gl.stencilOp(gl.KEEP, gl.KEEP, gl.REPLACE);
-        for (const strand of layers.fringe) {
-          if (drivesFringeEffects(liveAlpha(strand))) this.drawPartMesh(strand, 1, 0, 0, 0, 2);
+        const contact = this.renderConfig.headSolid?.headwear?.shape?.contact;
+        if (
+          light?.softCast &&
+          contact &&
+          contact.alpha > 0 &&
+          layers.brim.length &&
+          isDrawn(liveAlpha(layers.brim[0]))
+        ) {
+          lastMask = null;
+          this.drawSoftCast(
+            layers.crown,
+            layers.brim,
+            contact.alpha,
+            contact.soft * castSoft,
+            this.renderConfig.backHairShadow?.color ?? BACK_HAIR_SHADOW_COLOR,
+            (_, out) => {
+              out[0] = castX * contact.depth;
+              out[1] = castY * contact.depth;
+              return true;
+            }
+          );
         }
-
-        this.setColorMask(true);
-        gl.stencilFunc(gl.EQUAL, 1, 0xff);
-        gl.stencilOp(gl.KEEP, gl.KEEP, gl.KEEP);
+        const through = this.renderConfig.sideHairThrough;
+        if (through !== undefined) {
+          // Reuse the mask so tips show through wisps in proportion to their
+          // coverage. Draw the fringe last just as in the color pass.
+          lastMask = null;
+          this.beginMask(displayW, displayH);
+          const angle = 1 - 0.58 * smoothstep01(0.26, 0.95, Math.abs(this.fTurnX));
+          for (const strand of layers.backHairCasters) {
+            if (
+              strand.role !== Role.HAIR_SIDE ||
+              strand.meta.group !== 'hair' ||
+              strand.meta.zIndex > fringeLast.meta.zIndex ||
+              !drivesFringeEffects(liveAlpha(strand))
+            )
+              continue;
+            this.drawPartMesh(strand, through * angle * strand.liveOpacity, 0, 0, 0, 6);
+          }
+          for (const strand of layers.fringe) {
+            if (drivesFringeEffects(liveAlpha(strand)))
+              this.drawPartMesh(strand, strand.liveOpacity, 0, 0, 0, 6);
+          }
+          this.bindMask();
+        } else {
+          this.setStencilTest(true);
+          gl.clear(gl.STENCIL_BUFFER_BIT);
+          this.setColorMask(false);
+          gl.stencilFunc(gl.ALWAYS, 1, 0xff);
+          gl.stencilOp(gl.KEEP, gl.KEEP, gl.REPLACE);
+          for (const strand of layers.fringe) {
+            if (drivesFringeEffects(liveAlpha(strand))) this.drawPartMesh(strand, 1, 0, 0, 0, 2);
+          }
+          this.setColorMask(true);
+          gl.stencilFunc(gl.EQUAL, 1, 0xff);
+          gl.stencilOp(gl.KEEP, gl.KEEP, gl.KEEP);
+        }
 
         for (let li = 0; li < this.lashThroughParts.length; li++) {
           const tp = this.lashThroughParts[li];
@@ -6170,7 +6203,8 @@ export class Live2DWebGLRenderer {
           }
         }
 
-        this.setStencilTest(false);
+        if (through !== undefined) this.endClip();
+        else this.setStencilTest(false);
       }
     }
 
@@ -6230,10 +6264,6 @@ export class Live2DWebGLRenderer {
     const clipX = ((ex / m.canvasWidth) * 2 - 1) * sx * zoom + panX;
     const clipY = -((ey / m.canvasHeight) * 2 - 1) * sy * zoom + panY;
     return { x: r.left + ((clipX + 1) / 2) * r.width, y: r.top + ((1 - clipY) / 2) * r.height };
-  }
-
-  public getManifest() {
-    return this.manifest;
   }
 
   public captureSnapshot(): string {
