@@ -4656,18 +4656,26 @@ export class Live2DWebGLRenderer {
             const hanging =
               -(p.ParamHairBack1 * 0.6 + p.ParamHairBack2 * 0.4) * swing.amp * asym +
               this.fAzRad * (swing.follow ?? SWING_FOLLOW);
-            const theta = this.fAzRad + (hanging - this.fAzRad) * free;
+            const headRoll = Math.atan2(this.fSinHeadRoll, this.fCosHeadRoll);
+            const theta = headRoll + (hanging - headRoll) * free;
             this.rotate2DInPlace(x, y, rootX, rootY, theta);
             const sx = this.tmpX - rootX,
               sy = this.tmpY - rootY;
             // The root moves as the hair it grows from does at that point (same depth as the side
             // hair), so a full turn never pulls it out from under the head.
-            this.applyHairTransformInPlace(
-              rootX,
-              rootY,
-              hairRootWeight(anchors.hairRoots, rootY, 0),
-              ...SIDE_HAIR_DEPTH
-            );
+            if (this.skull.active && this.skull.solid) {
+              this.placeOnCrown(rootX, rootY, rootX, rootY);
+            } else {
+              const role = this.skullRole;
+              this.skullRole = Role.HAIR_SIDE;
+              this.applyHairTransformInPlace(
+                rootX,
+                rootY,
+                hairRootWeight(anchors.hairRoots, rootY, 0),
+                ...SIDE_HAIR_DEPTH
+              );
+              this.skullRole = role;
+            }
             x = this.tmpX + sx;
             y = this.tmpY + sy;
             break;

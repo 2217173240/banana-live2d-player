@@ -88,3 +88,10 @@ test('语核酱 carries the v12 head: extended interpolation, neck on a head def
     assert.equal(p.roleAs, 'face_base');
   }
 });
+
+test('a change of swing alone changes the content hash', () => {
+  const hash = (swing) =>
+    parseRigManifest(rig([part('twintail_L', { group: 'hair', swing })]), 'x').contentHash;
+  assert.notEqual(hash({ amp: 0.2 }), hash({ amp: 0.5 }));
+  assert.equal(hash({ amp: 0.2 }), hash({ amp: 0.2 }));
+});

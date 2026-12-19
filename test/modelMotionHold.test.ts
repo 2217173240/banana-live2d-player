@@ -60,6 +60,21 @@ describe('hold motions', () => {
     player.setHeld([]);
     expect(run(player, 1).p.ParamPose).toBe(0);
   });
+  it('takes over a held motion that was read again', () => {
+    const player = new ModelMotionPlayer();
+    player.setHeld([heart]);
+    run(player, 1);
+    const [lower] = parseModelMotions({
+      motions: [
+        {
+          ...hold('heart', 'ParamPose', 'hands'),
+          keyframes: [{ params: { ParamPose: 0 } }, { params: { ParamPose: 0.5 } }],
+        },
+      ],
+    });
+    player.setHeld([lower]);
+    expect(run(player, 0.1).p.ParamPose).toBeCloseTo(0.5);
+  });
   it('lets one pose of a group go before the next one comes', () => {
     const player = new ModelMotionPlayer();
     player.setHeld([heart]);

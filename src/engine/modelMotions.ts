@@ -131,7 +131,12 @@ export class ModelMotionPlayer {
       (m, i) =>
         m.kind === 'hold' && !(m.group && motions.slice(i + 1).some((n) => n.group === m.group))
     );
-    for (const h of this.holds) h.on = on.some((m) => m.id === h.motion.id);
+    for (const h of this.holds) {
+      const now = on.find((m) => m.id === h.motion.id);
+      h.on = now !== undefined;
+      // The file may have been read again: the pose as it is now.
+      if (now) h.motion = now;
+    }
     for (const motion of on)
       if (!this.holds.some((h) => h.motion.id === motion.id))
         this.holds.push({ motion, sec: 0, on: true });
