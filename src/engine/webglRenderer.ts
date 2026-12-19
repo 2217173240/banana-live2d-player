@@ -103,6 +103,12 @@ import {
 import { BodyShift } from './bodyShift.ts';
 import { MouthDetail, noseWrinkleLiftY, wrinkleNoseInto } from './fineMouth.ts';
 
+/** Twintail `swing`: defaults, and the share of the strand's length over which its root stays stiff. */
+const SWING_FOLLOW = 0.25;
+const SWING_BEND = 0.35;
+const SWING_STIFF_ROOT = 0.25;
+/** How the side hair goes with the head: [across, up and down, perspective]. */
+const SIDE_HAIR_DEPTH = [0.82, 0.8, 0.05] as const;
 const PARAM_KEYS: readonly ParamId[] = PARAM_DEFINITIONS.map((d) => d.id);
 /** A parameter's value this frame; one that is not a number counts as the parameter at rest. */
 const PARAM_REST = PARAM_DEFINITIONS.map((d) => d.defaultValue);
@@ -2636,7 +2642,7 @@ export class Live2DWebGLRenderer {
         : { manifest, x: NaN, y: NaN };
     }
     const rest = this.noseRest;
-    if (!Number.isFinite(rest.x)) {
+    if (!Number.isFinite(rest.x) || this.renderConfig.noseProfile === false) {
       gl.uniform3f(this.uNose, 0, 0, 0);
       return;
     }
@@ -2781,7 +2787,7 @@ export class Live2DWebGLRenderer {
       hy = y + liftY;
     const rootW = hairRootWeight(anchors.hairRoots, by0, t);
     if (!this.skull.active || !anchors.hasBangsBounds) {
-      this.applyHairTransformInPlace(hx, hy, rootW, 0.82, 0.8, 0.05);
+      this.applyHairTransformInPlace(hx, hy, rootW, ...SIDE_HAIR_DEPTH);
       this.relaxHairInPlace(by0);
       return;
     }
@@ -2880,11 +2886,11 @@ export class Live2DWebGLRenderer {
   ): void {
     const role = this.skullRole;
     this.skullRole = Role.HAIR_SIDE;
-    this.applyHairTransformInPlace(x, y, rootW, 0.82, 0.8, 0.05);
+    this.applyHairTransformInPlace(x, y, rootW, ...SIDE_HAIR_DEPTH);
     const sx = this.tmpX,
       sy = this.tmpY;
     this.skullRole = Role.HAIR_BANGS;
-    this.applyHairTransformInPlace(x, y, rootW, 0.82, 0.8, 0.05);
+    this.applyHairTransformInPlace(x, y, rootW, ...SIDE_HAIR_DEPTH);
     this.skullRole = role;
     const e = Math.max(
       0,
@@ -4135,6 +4141,11 @@ export class Live2DWebGLRenderer {
     const boxCx = b.x + b.w * 0.5;
     const boxCy = b.y + b.h * 0.5;
     const strandLag = part.hashPhase * 0.14;
+    // Jelly eyes: the iris, pupil and highlights lag and squash with the eye-jelly physics,
+    // scaled by the pack's render.eyeJelly.gain (1 when unset).
+    const eyeJellyGain = this.renderConfig.eyeJelly?.gain ?? 1;
+    const eyeJx = p.ParamEyeJellyX * eyeJellyGain;
+    const eyeJy = p.ParamEyeJellyY * eyeJellyGain;
     const tailSpine = selectTailSpine(anchors.tailSpines, part.sideSign);
 
     // Precompute unified shoulder/fin/headdress/hair parent anchors for zero-seam sub-parts
@@ -4626,10 +4637,44 @@ export class Live2DWebGLRenderer {
           const sway1 = (p.ParamHairBack1 * 22 + p.ParamHairSide1 * 10) * asym;
           const sway2 = (p.ParamHairBack2 * 48 + p.ParamHairSide2 * 18) * asym;
           const outwardBreath = sideSign * (breath * 5.5 + Math.abs(p.ParamHairBack2) * 8.0) * tipW;
+          const parallaxX = -0.34 + axFlat * sideSign * 0.08 + part.hashPhase * 0.03;
+          const swing = part.meta.swing;
+          if (swing && part.meta.group !== 'accessory') {
+            // One piece from the root: a little of the twintail's own bend, then the whole strand
+            // turns about its root by the hair pendulum (plus part of the head roll) and is set
+            // on the root's place on the moving head, instead of turning rigidly with the head.
+            const bend = swing.bend ?? SWING_BEND;
+            x += (sway1 * midW + sway2 * tipW) * bend + outwardBreath;
+            y -= Math.abs(sway2) * 0.14 * tipW * bend;
+            // The root is stiff: it turns fully with the head, so its tucked end keeps pointing into
+            // the hair; over the first part of its length it eases into hanging free.
+            const free0 = Math.min(
+              1,
+              Math.hypot(bx0 - rootX, by0 - rootY) / (b.h * SWING_STIFF_ROOT)
+            );
+            const free = free0 * free0 * (3 - 2 * free0);
+            const hanging =
+              -(p.ParamHairBack1 * 0.6 + p.ParamHairBack2 * 0.4) * swing.amp * asym +
+              this.fAzRad * (swing.follow ?? SWING_FOLLOW);
+            const theta = this.fAzRad + (hanging - this.fAzRad) * free;
+            this.rotate2DInPlace(x, y, rootX, rootY, theta);
+            const sx = this.tmpX - rootX,
+              sy = this.tmpY - rootY;
+            // The root moves as the hair it grows from does at that point (same depth as the side
+            // hair), so a full turn never pulls it out from under the head.
+            this.applyHairTransformInPlace(
+              rootX,
+              rootY,
+              hairRootWeight(anchors.hairRoots, rootY, 0),
+              ...SIDE_HAIR_DEPTH
+            );
+            x = this.tmpX + sx;
+            y = this.tmpY + sy;
+            break;
+          }
           x += sway1 * midW + sway2 * tipW + outwardBreath;
           y -= Math.abs(sway2) * 0.14 * tipW;
           this.rotate2DInPlace(x, y, rootX, rootY, p.ParamHairBack1 * -0.11);
-          const parallaxX = -0.34 + axFlat * sideSign * 0.08 + part.hashPhase * 0.03;
           if (part.meta.group === 'accessory') {
             // A ribbon tied to a hat or hair ornament: its knot rides with the crown, only the tails lag behind.
             const d = Math.hypot(bx0 - rootX, by0 - rootY) / 140;
@@ -4898,17 +4943,17 @@ export class Live2DWebGLRenderer {
           const jellyY = hasIndependentPupil ? 0.8 : 1.0;
           const gazeX =
             lookX * eg.irisX * anchors.eyeGazeScaleX +
-            p.ParamEyeJellyX * jellyX * Math.max(0.55, anchors.eyeGazeScaleX);
+            eyeJx * jellyX * Math.max(0.55, anchors.eyeGazeScaleX);
           const gazeY =
             -lookY * irisScaleY * anchors.eyeGazeScaleY +
-            p.ParamEyeJellyY * jellyY * Math.max(0.55, anchors.eyeGazeScaleY);
+            eyeJy * jellyY * Math.max(0.55, anchors.eyeGazeScaleY);
           const pupilScale = open > 1.02 ? 1 - (open - 1.02) * 0.2 : 1.0;
           const jellySquashX = hasIndependentPupil
-            ? 1 + p.ParamEyeJellyX * 0.032 - p.ParamEyeJellyY * 0.024
-            : 1 + p.ParamEyeJellyX * 0.038 - p.ParamEyeJellyY * 0.028;
+            ? 1 + eyeJx * 0.032 - eyeJy * 0.024
+            : 1 + eyeJx * 0.038 - eyeJy * 0.028;
           const jellySquashY = hasIndependentPupil
-            ? 1 - p.ParamEyeJellyX * 0.024 + p.ParamEyeJellyY * 0.036
-            : 1 - p.ParamEyeJellyX * 0.028 + p.ParamEyeJellyY * 0.042;
+            ? 1 - eyeJx * 0.024 + eyeJy * 0.036
+            : 1 - eyeJx * 0.028 + eyeJy * 0.042;
           x = boxCx + (x - boxCx) * pupilScale * jellySquashX + gazeX;
           y = boxCy + (y - boxCy) * pupilScale * jellySquashY + gazeY;
           const sideSign = isLeftPart ? 1 : -1;
@@ -4924,15 +4969,15 @@ export class Live2DWebGLRenderer {
           const pupilScaleY = lookY >= 0 ? eg.pupilUpY : eg.pupilDownY;
           const gazeX =
             lookX * eg.pupilX * anchors.eyeGazeScaleX +
-            p.ParamEyeJellyX * 1.5 * Math.max(0.55, anchors.eyeGazeScaleX);
+            eyeJx * 1.5 * Math.max(0.55, anchors.eyeGazeScaleX);
           const gazeY =
             -lookY * pupilScaleY * anchors.eyeGazeScaleY +
-            p.ParamEyeJellyY * 1.25 * Math.max(0.55, anchors.eyeGazeScaleY);
+            eyeJy * 1.25 * Math.max(0.55, anchors.eyeGazeScaleY);
           const blinkScale = open > 1.02 ? 1 - (open - 1.02) * 0.24 : 1.0;
           const gazeForeshortenX = 1 - Math.abs(lookX) * 0.08;
           const gazeForeshortenY = 1 - Math.abs(lookY) * 0.06;
-          const jellySquashX = 1 + p.ParamEyeJellyX * 0.042 - p.ParamEyeJellyY * 0.03;
-          const jellySquashY = 1 - p.ParamEyeJellyX * 0.03 + p.ParamEyeJellyY * 0.046;
+          const jellySquashX = 1 + eyeJx * 0.042 - eyeJy * 0.03;
+          const jellySquashY = 1 - eyeJx * 0.03 + eyeJy * 0.046;
           x = boxCx + (x - boxCx) * blinkScale * gazeForeshortenX * jellySquashX + gazeX;
           y = boxCy + (y - boxCy) * blinkScale * gazeForeshortenY * jellySquashY + gazeY;
           const sideSign = isLeftPart ? 1 : -1;
@@ -4947,10 +4992,10 @@ export class Live2DWebGLRenderer {
           const open = isLeftPart ? openL : openR;
           const gazeX =
             lookX * eg.highlightMainX * anchors.eyeGazeScaleX +
-            p.ParamEyeJellyX * 3.6 * Math.max(0.55, anchors.eyeGazeScaleX);
+            eyeJx * 3.6 * Math.max(0.55, anchors.eyeGazeScaleX);
           const gazeY =
             -lookY * eg.highlightMainY * anchors.eyeGazeScaleY +
-            p.ParamEyeJellyY * 3.0 * Math.max(0.55, anchors.eyeGazeScaleY);
+            eyeJy * 3.0 * Math.max(0.55, anchors.eyeGazeScaleY);
           const blinkSquishY = 0.68 + Math.min(1, open) * 0.32;
           const blinkSpreadX = 1 + (1 - Math.min(1, open)) * 0.18;
           x = boxCx + (x - boxCx) * blinkSpreadX + gazeX;
@@ -4966,10 +5011,10 @@ export class Live2DWebGLRenderer {
           const eg = this.gazeTravelFor(isLeftPart);
           x +=
             lookX * eg.highlightSubX * anchors.eyeGazeScaleX -
-            p.ParamEyeJellyX * 1.8 * Math.max(0.55, anchors.eyeGazeScaleX);
+            eyeJx * 1.8 * Math.max(0.55, anchors.eyeGazeScaleX);
           y +=
             -lookY * eg.highlightSubY * anchors.eyeGazeScaleY +
-            p.ParamEyeJellyY * 2.2 * Math.max(0.55, anchors.eyeGazeScaleY);
+            eyeJy * 2.2 * Math.max(0.55, anchors.eyeGazeScaleY);
           const sideSign = isLeftPart ? 1 : -1;
           x = boxCx + (x - boxCx) * (1 - Math.max(0, -axFlat * sideSign) * 0.09);
           this.applyHeadTransformInPlace(x, y, 0.75, 0.7, 0.05, true);
@@ -4985,10 +5030,10 @@ export class Live2DWebGLRenderer {
           const starRot = Math.sin(timeSec * 2.4 + (isLeftPart ? 0.5 : 0)) * 0.07;
           const gazeX =
             lookX * starTravelX(this.renderConfig.eyeGaze, ownPupil) * anchors.eyeGazeScaleX +
-            p.ParamEyeJellyX * 3.0 * Math.max(0.55, anchors.eyeGazeScaleX);
+            eyeJx * 3.0 * Math.max(0.55, anchors.eyeGazeScaleX);
           const gazeY =
             -lookY * starTravelY(this.renderConfig.eyeGaze, ownPupil) * anchors.eyeGazeScaleY +
-            p.ParamEyeJellyY * 2.6 * Math.max(0.55, anchors.eyeGazeScaleY);
+            eyeJy * 2.6 * Math.max(0.55, anchors.eyeGazeScaleY);
           x = boxCx + (x - boxCx) * twinkle;
           y = boxCy + (y - boxCy) * twinkle;
           this.rotate2DInPlace(x, y, boxCx, boxCy, starRot);
@@ -5053,8 +5098,11 @@ export class Live2DWebGLRenderer {
             y += smile * 3.2 * smileArc;
           }
           const wingWeight = isLeftPart ? Math.pow(u, 2.2) : Math.pow(1 - u, 2.2);
-          y += p.ParamLashWiggle * 3.0 * wingWeight;
-          x += p.ParamLashWiggle * 1.1 * wingWeight * (isLeftPart ? 1 : -1);
+          // The outer wing flicks with the lash-wiggle physics, scaled by render.lashWiggle
+          // (0 keeps painted lashes still; 1 when unset).
+          const lashWiggle = p.ParamLashWiggle * (this.renderConfig.lashWiggle ?? 1);
+          y += lashWiggle * 3.0 * wingWeight;
+          x += lashWiggle * 1.1 * wingWeight * (isLeftPart ? 1 : -1);
           const sideSign = isLeftPart ? 1 : -1;
           x = boxCx + (x - boxCx) * (1 - Math.max(0, -axFlat * sideSign) * 0.1);
           this.applyHeadTransformInPlace(x, y, 0.73, 0.69, 0.05, true);

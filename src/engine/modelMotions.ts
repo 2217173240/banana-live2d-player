@@ -4,12 +4,18 @@ import type { ParamId, ParamValues } from '../types/live2d.ts';
 /**
  * Motions that belong to a character (motions.json next to its rig.json). Idle ones play by
  * themselves, one after the other, on top of whatever moves the character. Click ones play once
- * when they are asked for, and take over the parameters they have keys for.
+ * when they are asked for, and take over the parameters they have keys for. Hold ones are poses
+ * that are switched on and off: they run to their last keyframe and stay there, and run back
+ * when switched off. They should only have keys for what the pose needs; the rest keeps moving.
  */
 export interface ModelMotion {
   id: string;
   name: string;
-  kind: 'idle' | 'click';
+  /** The name in other languages, by locale ("en", "zh-TW"); `name` where one is missing. */
+  names?: Readonly<Record<string, string>>;
+  kind: 'idle' | 'click' | 'hold';
+  /** Hold ones of one group never show together: the old one goes before the new one comes. */
+  group?: string;
   durationSec: number;
   /** Evenly spaced, the first at 0 and the last at the end. */
   keyframes: readonly { params: Readonly<Record<string, number>> }[];
@@ -54,7 +60,24 @@ export function parseModelMotions(data: unknown): ModelMotion[] {
     const name = typeof label === 'string' && label.trim() ? label : id;
     // Files from before there were two kinds only say whether the motion loops.
     const kind = m.kind ?? (m.loop ? 'idle' : 'click');
-    return [{ id, name, kind: kind === 'idle' ? 'idle' : 'click', durationSec, keyframes }];
+    const names = Object.fromEntries(
+      Object.entries(m.names && typeof m.names === 'object' ? m.names : {}).filter(
+        (e): e is [string, string] => typeof e[1] === 'string' && e[1].trim() !== ''
+      )
+    );
+    const known = kind === 'idle' || kind === 'hold' ? kind : 'click';
+    const group = known === 'hold' && typeof m.group === 'string' && m.group ? m.group : undefined;
+    return [
+      {
+        id,
+        name,
+        ...(Object.keys(names).length && { names }),
+        kind: known,
+        ...(group && { group }),
+        durationSec,
+        keyframes,
+      },
+    ];
   });
 }
 
@@ -80,6 +103,7 @@ export class ModelMotionPlayer {
   private idles: Playing[] = [];
   private idleWeight = 0;
   private clicks: Playing[] = [];
+  private holds: { motion: ModelMotion; sec: number; on: boolean }[] = [];
   private readonly onChange: (id: string | null) => void;
 
   /** `onChange` hears which click motion plays now. */
@@ -101,9 +125,22 @@ export class ModelMotionPlayer {
     for (const p of this.clicks) p.ending = true;
   }
 
+  /** The hold motions that are on from now; the others go back. Of one group the last one counts. */
+  setHeld(motions: readonly ModelMotion[]): void {
+    const on = motions.filter(
+      (m, i) =>
+        m.kind === 'hold' && !(m.group && motions.slice(i + 1).some((n) => n.group === m.group))
+    );
+    for (const h of this.holds) h.on = on.some((m) => m.id === h.motion.id);
+    for (const motion of on)
+      if (!this.holds.some((h) => h.motion.id === motion.id))
+        this.holds.push({ motion, sec: 0, on: true });
+  }
+
   /** Changes `working` in place. True when the motions blink by themselves. */
   sample(working: ParamValues, dt: number, idleOn: boolean): boolean {
     const eyes = this.sampleIdle(working, dt, idleOn);
+    this.sampleHolds(working, dt);
     return this.sampleClicks(working, dt) || eyes;
   }
 
@@ -141,6 +178,24 @@ export class ModelMotionPlayer {
     if (this.idle.length !== 1 || this.idle[0] !== motion) return false;
     const [a, b] = [motion.keyframes[0].params, motion.keyframes.at(-1)!.params];
     return Object.keys(a).every((p) => Math.abs(a[p] - b[p]) < 1e-3);
+  }
+
+  /** Blinking goes on under a hold: it only multiplies how far the eyes are open. */
+  private sampleHolds(working: ParamValues, dt: number): void {
+    for (const h of this.holds) {
+      const { group, durationSec } = h.motion;
+      const waits =
+        h.on && group && this.holds.some((o) => !o.on && o.sec > 0 && o.motion.group === group);
+      if (!waits) h.sec = near(h.sec, h.on ? durationSec : 0, dt);
+      const t = Math.min(1, h.sec / Math.min(FADE_IN, durationSec));
+      const w = t * t * (3 - 2 * t);
+      if (!w) continue;
+      for (const [param, v] of Object.entries(valuesAt(h.motion, h.sec))) {
+        const id = param as ParamId;
+        if (RANGES.has(id)) working[id] += (v - working[id]) * w;
+      }
+    }
+    this.holds = this.holds.filter((h) => h.on || h.sec > 0);
   }
 
   private sampleClicks(working: ParamValues, dt: number): boolean {

@@ -247,6 +247,22 @@ export interface CharacterRenderConfig {
     finish?: Readonly<Record<string, HairFinish>>;
   };
   /**
+   * Jelly eyes: how strongly the iris, pupil and highlights lag behind and squash with the
+   * eye-jelly physics (ParamEyeJellyX/Y). 1 is the engine default; 2 to 3 reads clearly as a
+   * soft, wobbling eye. Range 0..4.
+   */
+  eyeJelly?: { gain: number };
+  /**
+   * How much the upper lashes' outer wing flicks with the lash-wiggle physics (ParamLashWiggle),
+   * 0..1. 1 (the default) flicks; 0 keeps the lashes still, e.g. for stiff painted lashes.
+   */
+  lashWiggle?: number;
+  /**
+   * Arc-face turn: false leaves out the nose fold and its side shading drawn on the turned face,
+   * for a face painted with only a dot or a short line for a nose. Default true.
+   */
+  noseProfile?: boolean;
+  /**
    * With render.light: the jaw (face) and side locks cast a soft shadow on the body layer, so
    * the neck and collar are shaded under the head and the shadow moves as it turns and nods.
    * depth: how far in front of the neck each caster stands, canvas px.
@@ -306,6 +322,10 @@ export interface RigCapabilities {
   readonly headFins: boolean;
   readonly catEars: boolean;
   readonly starryEyes: boolean;
+  /** A blend of the rig shows something with ParamEyeHeart / ParamPose / ParamPoseB. */
+  readonly eyeHeart?: boolean;
+  readonly pose?: boolean;
+  readonly poseB?: boolean;
   /** Torso layers carry a chest region that the local bust mesh-deform field can drive. */
   readonly bust: boolean;
   /** The rig has head deformers, or parts that fade with the head's angle: the head-turn switch applies to it. */
