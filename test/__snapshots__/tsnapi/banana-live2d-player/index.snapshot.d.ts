@@ -59,7 +59,9 @@ export interface LoadRigUrlOptions {
 export interface ModelMotion {
   id: string;
   name: string;
-  kind: 'idle' | 'click';
+  names?: Readonly<Record<string, string>>;
+  kind: 'idle' | 'click' | 'hold';
+  group?: string;
   durationSec: number;
   keyframes: readonly {
     params: Readonly<Record<string, number>>;
@@ -535,14 +537,17 @@ export declare class ModelMotionPlayer {
   private idles;
   private idleWeight;
   private clicks;
+  private holds;
   private readonly onChange;
   constructor(_?: (_: string | null) => void);
   setIdle(_: readonly ModelMotion[]): void;
   play(_: ModelMotion): void;
   stop(): void;
+  setHeld(_: readonly ModelMotion[]): void;
   sample(_: ParamValues, _: number, _: boolean): boolean;
   private sampleIdle;
   private repeats;
+  private sampleHolds;
   private sampleClicks;
 }
 export declare class MouthDetail {
@@ -595,7 +600,7 @@ export declare function computeUnifiedSkirtBounds(_: readonly AnchorPartLike[], 
 export declare function createDefaultPhysicsConfig(_?: Partial<PhysicsConfig>): PhysicsConfig;
 export declare function createDefaultRenderOptions(_?: Partial<RenderOptions>): RenderOptions;
 export declare function createPlayer(_: HTMLCanvasElement, _?: CuteRigPlayerOptions): Promise<CuteRigPlayer>;
-export declare function deriveRigCapabilities(_: readonly Live2DPartMeta[], _?: RigBustConfig | null, _?: HeadTurnConfig | null, _?: readonly ExpressionPreset[] | null): RigCapabilities;
+export declare function deriveRigCapabilities(_: readonly Live2DPartMeta[], _?: RigBustConfig | null, _?: HeadTurnConfig | null, _?: readonly ExpressionPreset[] | null, _?: readonly RigBlend[]): RigCapabilities;
 export declare function extraLabels(_: keyof typeof labels): {
   ParamHeadRibbon1: string;
   ParamHeadRibbon2: string;
@@ -733,6 +738,7 @@ export { ParsedRigManifest as RigManifest }
 export { SceneLight }
 export { SkirtDrape }
 export { StrandSpec }
+export { TwintailSwing }
 export { VOWEL_PRESETS }
 export { VowelPreset }
 // #endregion

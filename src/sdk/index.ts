@@ -75,6 +75,7 @@ export {
   type RenderOptions,
   type RigCapabilities,
   type RigManifest,
+  type TwintailSwing,
   type VowelPreset,
 } from '../types/live2d.ts';
 export type {

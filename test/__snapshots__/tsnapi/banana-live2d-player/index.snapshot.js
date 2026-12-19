@@ -409,14 +409,17 @@ export class ModelMotionPlayer {
   idles
   idleWeight
   clicks
+  holds
   onChange
   constructor(_) {}
   setIdle(_) {}
   play(_) {}
   stop() {}
+  setHeld(_) {}
   sample(_, _, _) {}
   sampleIdle(_, _, _) {}
   repeats(_) {}
+  sampleHolds(_, _) {}
   sampleClicks(_, _) {}
 }
 export class MouthDetail {
@@ -470,7 +473,7 @@ export function createDefaultParams() {}
 export function createDefaultPhysicsConfig(_) {}
 export function createDefaultRenderOptions(_) {}
 export async function createPlayer(_, _) {}
-export function deriveRigCapabilities(_, _, _, _) {}
+export function deriveRigCapabilities(_, _, _, _, _) {}
 export function extraLabels(_) {}
 export function haveParamsChanged(_, _, _) {}
 export function isRigRole(_) {}

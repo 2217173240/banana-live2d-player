@@ -1,4 +1,4 @@
-import { MultiPendulumChain } from './bezierWarp.ts';
+import { extendSoft, MultiPendulumChain } from './bezierWarp.ts';
 import {
   createDefaultParams,
   type ParamValues,
@@ -244,9 +244,12 @@ export class Live2DPhysicsEngine {
         const v = this.physicsOut[id];
         if (v === undefined) continue;
         const p = this.physicsPrevOut[id] ?? v;
-        // Never past the range the step itself could produce (chains +-1.25, bust tanh +-1).
-        const lim = id === 'ParamBustX' || id === 'ParamBustY' ? 1 : 1.25;
-        frame[id] = ahead ? Math.max(-lim, Math.min(lim, v + (v - p) * ahead)) : v;
+        // Never past the range the step itself could produce: the bust is a tanh (+-1), the
+        // chains ease into their limit.
+        if (!ahead) frame[id] = v;
+        else if (id === 'ParamBustX' || id === 'ParamBustY')
+          frame[id] = Math.max(-1, Math.min(1, v + (v - p) * ahead));
+        else frame[id] = extendSoft(p, v, ahead);
       }
     } else {
       // Drop the spring state too, so re-enabling starts from rest instead of a frozen jolt.

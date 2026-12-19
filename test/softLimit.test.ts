@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
-import { softLimit } from '../src/engine/bezierWarp.ts';
+import { extendSoft, softLimit } from '../src/engine/bezierWarp.ts';
 
 test('softLimit is the identity up to the knee and odd', () => {
   for (const v of [0, 0.1, 0.5, 0.75]) {
@@ -19,4 +19,16 @@ test('softLimit eases into +-1.25 without a kink and never reaches it', () => {
   const slope = (softLimit(0.7501) - softLimit(0.75)) / 0.0001;
   assert.ok(Math.abs(slope - 1) < 1e-3, 'slope 1 at the knee');
   assert.ok(softLimit(1) < 1 && softLimit(1) > 0.9);
+});
+
+test('extendSoft carries an output on without meeting a wall', () => {
+  for (const v of [-1.2, -0.4, 0, 0.6, 0.9, 1.2])
+    assert.ok(Math.abs(extendSoft(v - 0.1, v, 0) - v) < 1e-9, 'nothing ahead leaves it as it is');
+  assert.ok(Math.abs(extendSoft(0.3, 0.4, 0.5) - 0.45) < 1e-9, 'a straight line below the knee');
+  let prev = 1.1;
+  for (let k = 0.1; k <= 1; k += 0.1) {
+    const y = extendSoft(0.9, 1.1, k);
+    assert.ok(y > prev && y < 1.25, `still moving and below the limit at ${k}`);
+    prev = y;
+  }
 });

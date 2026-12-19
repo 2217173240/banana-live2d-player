@@ -1970,7 +1970,7 @@ function headTurnFingerprint(cfg: HeadTurnConfig | null): string {
 
 /** One part's share of the rig's hash: whatever about it changes what is drawn. */
 function partFingerprint(p: Live2DPartMeta): string {
-  return `${p.id}:${p.group}:${p.zIndex}:${p.bounds.x},${p.bounds.y},${p.bounds.w},${p.bounds.h}:${p.pivot[0].toFixed(1)},${p.pivot[1].toFixed(1)}:${p.meshCols}x${p.meshRows}:${p.src}:${p.clipBy ?? ''}${p.clipInvert ? ':inv' : ''}${p.maskOnly ? ':maskonly' : ''}${p.ledGlow === undefined ? '' : ':led(' + Number(p.ledGlow) + ')'}${p.blend ? `:${p.blend}` : ''}${p.roleAs ? `:as(${p.roleAs})` : ''}${p.grip ? `:${p.grip.part}@${p.grip.at.join(',')}` : ''}${p.angleOpacity ? `:ao(${JSON.stringify(p.angleOpacity)})` : ''}${p.role ? `:r(${p.role})` : ''}${p.side ? `:s(${p.side})` : ''}${p.mesh ? `:m(${p.mesh.hash})` : ''}${p.drape ? `:d(${p.drape.cols}x${p.drape.rows}:${p.drape.amp ?? ''}:${p.drape.weights.reduce((h, w, k) => (h * 31 + Math.round(w * 255) + k) % 1000000007, 7)})` : ''}${p.followBody ? `:fb(${p.followBody})` : ''}${p.headAnchor ? `:ha(${p.headAnchor.kind}@${p.headAnchor.at.join(',')})` : ''}${p.strandGroup !== undefined ? `:sg(${p.strandGroup})` : ''}${p.globeLayer ? `:gl(${p.globeLayer})` : ''}${p.strand ? `:st(${JSON.stringify(p.strand)})` : ''}`;
+  return `${p.id}:${p.group}:${p.zIndex}:${p.bounds.x},${p.bounds.y},${p.bounds.w},${p.bounds.h}:${p.pivot[0].toFixed(1)},${p.pivot[1].toFixed(1)}:${p.meshCols}x${p.meshRows}:${p.src}:${p.clipBy ?? ''}${p.clipInvert ? ':inv' : ''}${p.maskOnly ? ':maskonly' : ''}${p.ledGlow === undefined ? '' : ':led(' + Number(p.ledGlow) + ')'}${p.blend ? `:${p.blend}` : ''}${p.roleAs ? `:as(${p.roleAs})` : ''}${p.grip ? `:${p.grip.part}@${p.grip.at.join(',')}` : ''}${p.angleOpacity ? `:ao(${JSON.stringify(p.angleOpacity)})` : ''}${p.role ? `:r(${p.role})` : ''}${p.side ? `:s(${p.side})` : ''}${p.mesh ? `:m(${p.mesh.hash})` : ''}${p.drape ? `:d(${p.drape.cols}x${p.drape.rows}:${p.drape.amp ?? ''}:${p.drape.weights.reduce((h, w, k) => (h * 31 + Math.round(w * 255) + k) % 1000000007, 7)})` : ''}${p.followBody ? `:fb(${p.followBody})` : ''}${p.headAnchor ? `:ha(${p.headAnchor.kind}@${p.headAnchor.at.join(',')})` : ''}${p.strandGroup !== undefined ? `:sg(${p.strandGroup})` : ''}${p.globeLayer ? `:gl(${p.globeLayer})` : ''}${p.strand ? `:st(${JSON.stringify(p.strand)})` : ''}${p.swing ? `:sw(${JSON.stringify(p.swing)})` : ''}`;
 }
 
 /** What the loaded rig offers, for the viewer to show the matching switches: read from its part names and sections. */
@@ -1978,7 +1978,8 @@ export function deriveRigCapabilities(
   parts: readonly Live2DPartMeta[],
   bust: RigBustConfig | null = null,
   headTurn: HeadTurnConfig | null = null,
-  expressions: readonly ExpressionPreset[] | null = null
+  expressions: readonly ExpressionPreset[] | null = null,
+  blends: readonly RigBlend[] = []
 ): RigCapabilities {
   const ears = parts.filter((part) => resolveRole(part).role === 'cat_ear');
   const glowPreset = expressions?.some((expr) => Number.isFinite(expr.params.ParamCatEarGlow));
@@ -1990,6 +1991,9 @@ export function deriveRigCapabilities(
     headFins: parts.some((part) => resolveRole(part).role === 'head_fin'),
     catEars: ears.length > 0,
     starryEyes: parts.some((part) => part.id.endsWith('_starry')),
+    eyeHeart: blends.some((b) => b.param === 'ParamEyeHeart'),
+    pose: blends.some((b) => b.param === 'ParamPose'),
+    poseB: blends.some((b) => b.param === 'ParamPoseB'),
     bust: bust !== null && bust.amount > 0,
     head9Axis: headTurn !== null || parts.some((part) => part.angleOpacity !== undefined),
   };
@@ -2372,6 +2376,23 @@ export function parseRigManifest(
         throw new Error(`Invalid "parts[${idx}].followBody" (${id}): expected 0..1, got ${f}`);
       if (f > 0) meta.followBody = f;
     }
+    if (entry.swing !== undefined) {
+      const sw = entry.swing;
+      const where = `parts[${idx}].swing (${id})`;
+      if (!isRecord(sw)) throw new Error(`Invalid "${where}": expected { amp, follow?, bend? }`);
+      const amp = asNumber(sw.amp, `${where}.amp`);
+      if (!(amp >= 0 && amp <= 1.5))
+        throw new Error(`Invalid "${where}.amp": expected 0..1.5 radians, got ${amp}`);
+      const out: { amp: number; follow?: number; bend?: number } = { amp };
+      for (const k of ['follow', 'bend'] as const) {
+        if (sw[k] === undefined) continue;
+        const v = asNumber(sw[k], `${where}.${k}`);
+        if (!(v >= 0 && v <= 1))
+          throw new Error(`Invalid "${where}.${k}": expected 0..1, got ${v}`);
+        out[k] = v;
+      }
+      meta.swing = out;
+    }
     if (entry.strandGroup !== undefined) {
       const group = entry.strandGroup;
       if (typeof group !== 'boolean' && !(typeof group === 'number' && Number.isFinite(group)))
@@ -2555,6 +2576,6 @@ export function parseRigManifest(
     blends,
     glue,
     armSwing,
-    capabilities: deriveRigCapabilities(parts, bust, headTurn, expressions),
+    capabilities: deriveRigCapabilities(parts, bust, headTurn, expressions, blends),
   };
 }

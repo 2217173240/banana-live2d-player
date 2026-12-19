@@ -106,6 +106,25 @@ export function softLimit(v: number): number {
   return Math.sign(v) * (SOFT_KNEE + room * (1 - Math.exp(-(a - SOFT_KNEE) / room)));
 }
 
+/**
+ * A soft-limited output carried on by `ahead` steps of its last motion. It goes on in the range
+ * before the limit, so it eases into the end of the range like the steps themselves.
+ */
+export function extendSoft(prev: number, now: number, ahead: number): number {
+  const a = hardInput(prev),
+    b = hardInput(now);
+  return softLimit(b + (b - a) * ahead);
+}
+
+/** The value that softLimit turns into `v`. */
+function hardInput(v: number): number {
+  const a = Math.abs(v);
+  if (a <= SOFT_KNEE) return v;
+  const room = OUTPUT_LIMIT - SOFT_KNEE;
+  const left = Math.max(1e-6, 1 - (a - SOFT_KNEE) / room);
+  return Math.sign(v) * (SOFT_KNEE - room * Math.log(left));
+}
+
 export class MultiPendulumChain {
   private nodes: PendulumNodeState[];
   private configs: PendulumNodeConfig[];

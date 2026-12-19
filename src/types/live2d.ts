@@ -15,6 +15,7 @@ export type ParamId =
   | 'ParamEyeBallDiffX'
   | 'ParamEyeBallDiffY' // how far each eye's gaze is from the shared one
   | 'ParamEyeStarry'
+  | 'ParamEyeHeart'
   | 'ParamBrowLY'
   | 'ParamBrowRY'
   | 'ParamBrowLAngle'
@@ -43,6 +44,8 @@ export type ParamId =
   | 'ParamBodyPosZ' // the whole body shifting: sideways, up, toward the viewer
   | 'ParamArmL'
   | 'ParamArmR'
+  | 'ParamPose'
+  | 'ParamPoseB'
   | 'ParamBreath'
   | 'ParamCatEarGlow'
   // Multi-Stage Pendulum Outputs
@@ -188,6 +191,22 @@ export interface Live2DPartMeta {
   globeLayer?: 'base' | 'fill' | 'line' | 'behind';
   /** A strand of back hair that bends along its own centre line, root still, tip swinging most. */
   strand?: StrandSpec;
+  /**
+   * Long hanging hair (a twintail) that swings as one piece from its root. Without it a
+   * twintail turns rigidly with the head, which flings a long one sideways on a head tilt.
+   * With it the root rides the head while the strand turns about the root by the hair pendulum
+   * and keeps hanging. Twintail role only.
+   */
+  swing?: TwintailSwing;
+}
+
+export interface TwintailSwing {
+  /** Turn of the whole strand at full hair swing, radians (0..1.5). */
+  amp: number;
+  /** Share of the head's roll the strand still takes (0..1, default 0.25). */
+  follow?: number;
+  /** Share of the twintail's own bend it keeps on top of the swing (0..1, default 0.35). */
+  bend?: number;
 }
 
 export interface PartDrape {
@@ -1029,6 +1048,42 @@ export const PARAM_DEFINITIONS: ParamDefinition[] = [
     defaultValue: 0,
     step: 0.01,
     readOnlyPhysics: true,
+  },
+
+  // New parameters go at the end: the studio sends frames to OBS as a bare list in this order,
+  // and a source that still runs an older version only reads the start of it.
+  {
+    // Drives nothing by itself: a rig's blends show its heart layers with it.
+    id: 'ParamEyeHeart',
+    label: 'Heart Eyes',
+    labelZh: '爱心眼',
+    group: 'eyes',
+    min: 0,
+    max: 1,
+    defaultValue: 0,
+    step: 0.01,
+  },
+  {
+    // Drives nothing by itself: a rig's blends swap in its other arms (a raised pose) with it.
+    id: 'ParamPose',
+    label: 'Pose',
+    labelZh: '姿势切换',
+    group: 'body',
+    min: 0,
+    max: 1,
+    defaultValue: 0,
+    step: 0.01,
+  },
+  {
+    // A second pose of the same kind.
+    id: 'ParamPoseB',
+    label: 'Pose B',
+    labelZh: '姿势切换 B',
+    group: 'body',
+    min: 0,
+    max: 1,
+    defaultValue: 0,
+    step: 0.01,
   },
 ];
 
