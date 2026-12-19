@@ -47,6 +47,7 @@ export declare class AudioLipSyncAnalyzer {
 export declare function alignTimelineToAudio(_: VisemeTimeline, _: AudioLipAnalysis): VisemeTimeline;
 export declare function analyzeAudioBuffer(_: AudioBuffer, _?: number): AudioLipAnalysis;
 export declare function extractLiveFormantCues(_: Float32Array, _: number): LiveFormantCues;
+export declare function hasAudibleEnergy(_: AudioLipAnalysis, _?: number): boolean;
 export declare function sampleAudioFrame(_: AudioLipAnalysis, _: number): AudioFrameSample;
 // #endregion
 

@@ -4,6 +4,7 @@
 // #region Classes
 export class DeviceGyroTracker {
   running
+  sessionSeq
   orientationSeen
   hasReading
   originPitch
@@ -25,6 +26,7 @@ export class DeviceGyroTracker {
   hasSensorReading() {}
   async start(_) {}
   stop() {}
+  detachAndReset() {}
   calibrateNeutral() {}
   step(_, _) {}
   applyRawOrientation(_, _) {}
@@ -34,12 +36,16 @@ export class DeviceGyroTracker {
 }
 export class IPhoneVtsTracker {
   es
+  streamCallbacks
   latestPacket
   lastPacketMs
   lastStepMs
   lastHotkey
   lastHotkeyMs
   bridgeAvailable
+  requestSeq
+  pendingDisconnects
+  latestDisconnectSeq
   calibration
   lastRawPose
   has3DEyeSignal
@@ -76,10 +82,12 @@ export class WebcamFaceTracker {
   lastVideoFrameSeq
   videoFrameVideo
   videoFrameCallbackId
+  lastDetectTimestampMs
   lastStepMs
   frameCounter
   fpsTimestamp
   currentFps
+  lastTelemetry
   calibration
   lastRawPose
   filters
@@ -105,11 +113,13 @@ export class WebcamFaceTracker {
 export function computeArkitMouthCheekParams(_) {}
 export function computeEyeAndGazeParams(_) {}
 export function computeGravityTiltFromAccel(_, _, _) {}
+export function computeMonotonicVideoTimestampMs(_, _) {}
 export function createWebcamFramePacer() {}
 export function evaluateIphoneStatusAutoMode(_) {}
 export function fineMouthFromTracking(_, _, _, _) {}
 export function hasNonZeroEyeVector(_) {}
 export function isDockSourceTelemetryActive(_) {}
+export function isVideoFrameReady(_) {}
 export function mapGyroTiltToLive2DParams(_) {}
 export function mapIphoneBodyPosition(_, _, _, _) {}
 export function mapIphoneEyeGaze(_) {}

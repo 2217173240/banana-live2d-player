@@ -25,6 +25,7 @@ export function concatTimelines(_) {}
 export function extractLiveFormantCues(_, _) {}
 export function findSegmentAt(_, _) {}
 export function findSegmentByChar(_, _) {}
+export function hasAudibleEnergy(_, _) {}
 export function sampleAudioFrame(_, _) {}
 export function scaleTimeline(_, _) {}
 // #endregion

@@ -15,10 +15,12 @@ export class WebcamFaceTracker {
   lastVideoFrameSeq
   videoFrameVideo
   videoFrameCallbackId
+  lastDetectTimestampMs
   lastStepMs
   frameCounter
   fpsTimestamp
   currentFps
+  lastTelemetry
   calibration
   lastRawPose
   filters
@@ -41,7 +43,9 @@ export class WebcamFaceTracker {
 // #endregion
 
 // #region Functions
+export function computeMonotonicVideoTimestampMs(_, _) {}
 export function createWebcamFramePacer() {}
+export function isVideoFrameReady(_) {}
 export function mapWebcamBodyPosition(_, _, _, _, _) {}
 export function mapWebcamHeadAngles(_, _, _, _) {}
 export function matrixToEulerDeg(_) {}

@@ -218,13 +218,14 @@ export type GyroStartResult = {
   ok: true;
 } | {
   ok: false;
-  reason: 'insecure_context' | 'unsupported' | 'denied';
+  reason: 'insecure_context' | 'unsupported' | 'denied' | 'cancelled';
 };
 // #endregion
 
 // #region Classes
 export declare class DeviceGyroTracker {
   private running;
+  private sessionSeq;
   private orientationSeen;
   private hasReading;
   private originPitch;
@@ -250,6 +251,7 @@ export declare class DeviceGyroTracker {
     timeoutMs?: number;
   }): Promise<GyroStartResult>;
   stop(): void;
+  private detachAndReset;
   calibrateNeutral(): void;
   step(_: number, _?: number): GyroStepResult;
   private applyRawOrientation;
@@ -259,12 +261,16 @@ export declare class DeviceGyroTracker {
 }
 export declare class IPhoneVtsTracker {
   private es;
+  private streamCallbacks;
   private latestPacket;
   private lastPacketMs;
   private lastStepMs;
   private lastHotkey;
   private lastHotkeyMs;
   private bridgeAvailable;
+  private requestSeq;
+  private pendingDisconnects;
+  private latestDisconnectSeq;
   private calibration;
   private lastRawPose;
   private has3DEyeSignal;
@@ -351,6 +357,7 @@ type TrackingSource$1 = 'iphone' | 'webcam';
 // #endregion
 
 // #region Other
+export { computeMonotonicVideoTimestampMs }
 export { createDefaultTrackingConfig }
 export { createWebcamFramePacer }
 export { DEFAULT_FACE_TRACKING_CONFIG }
@@ -358,6 +365,7 @@ export { DEFAULT_MEDIAPIPE_MODEL_PATH }
 export { DEFAULT_MEDIAPIPE_WASM_PATH }
 export { FaceTrackingConfig }
 export { IPhoneBridgeStatus }
+export { isVideoFrameReady }
 export { mapWebcamBodyPosition }
 export { mapWebcamHeadAngles }
 export { matrixToEulerDeg }

@@ -44,6 +44,9 @@ export interface VisemeTimeline {
 
 const CJK_RE = /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]/;
 const KANA_RE = /[\u3041-\u309f\u30a0-\u30ff]/;
+const HANGUL_SYLLABLE_RE = /[\uac00-\ud7a3]/;
+const HANGUL_NFD_RE = /[\u1100-\u11ff]/;
+const HANGUL_JAMO_RE = /[\u3131-\u3163]/;
 const LATIN_RE = /[A-Za-z]/;
 const DIGIT_RE = /[0-9]/;
 
@@ -74,6 +77,7 @@ const PINYIN_INITIALS = [
   's',
 ];
 
+// Each row aligns strictly with the 5-column AIUEO grid; spaces mark missing vowel slots.
 const KANA_ROWS = [
   'あいうえお',
   'かきくけこ',
@@ -87,16 +91,61 @@ const KANA_ROWS = [
   'ばびぶべぼ',
   'ぱぴぷぺぽ',
   'まみむめも',
-  'やゆよ',
+  'や ゆ よ',
   'らりるれろ',
-  'わを',
+  'わゐ ゑを',
   'ぁぃぅぇぉ',
+  'ヷヸゔヹヺ',
+  'ゎ  ゖ ',
+  'ゕ    ',
 ];
 
 const SMALL_GLIDE: Viseme[][] = [
   ['I', 'A'],
   ['I', 'U'],
   ['I', 'O'],
+];
+
+// Unicode Hangul syllable decomposition constants (U+AC00..U+D7A3 and NFD Jamo U+1100..U+11FF)
+const HANGUL_BASE = 0xac00;
+const HANGUL_JUNGSEONG_COUNT = 21;
+const HANGUL_JONGSEONG_COUNT = 28;
+const HANGUL_NFD_L_START = 0x1100;
+const HANGUL_NFD_L_END = 0x1112;
+const HANGUL_NFD_V_START = 0x1161;
+const HANGUL_NFD_V_END = 0x1175;
+const HANGUL_COMPAT_VOWEL_START = 0x314f;
+const HANGUL_COMPAT_VOWEL_END = 0x3163;
+
+// Bilabial Hangul choseong initials: ㅁ(6), ㅂ(7), ㅃ(8), ㅍ(17)
+const HANGUL_BILABIAL_INITIALS = new Set([6, 7, 8, 17]);
+// Nasal / bilabial Hangul jongseong codas: ㄴ(4), ㅁ(16), ㅂ(17), ㅄ(18), ㅇ(21), ㅍ(26)
+const HANGUL_CLOSED_FINALS = new Set([4, 16, 17, 18, 21, 26]);
+
+// All 21 Hangul medial vowels (jungseong) in Unicode order:
+// ㅏ ㅐ ㅑ ㅒ ㅓ ㅔ ㅕ ㅖ ㅗ ㅘ ㅙ ㅚ ㅛ ㅜ ㅝ ㅞ ㅟ ㅠ ㅡ ㅢ ㅣ
+const HANGUL_MEDIAL_SHAPES: ReadonlyArray<Pick<SyllableShape, 'visemes' | 'weights'>> = [
+  { visemes: ['A'] },
+  { visemes: ['E'] },
+  { visemes: ['I', 'A'], weights: [0.32, 0.68] },
+  { visemes: ['I', 'E'], weights: [0.32, 0.68] },
+  { visemes: ['O'] },
+  { visemes: ['E'] },
+  { visemes: ['I', 'O'], weights: [0.32, 0.68] },
+  { visemes: ['I', 'E'], weights: [0.32, 0.68] },
+  { visemes: ['O'] },
+  { visemes: ['O', 'A'], weights: [0.34, 0.66] },
+  { visemes: ['O', 'E'], weights: [0.34, 0.66] },
+  { visemes: ['O', 'E'], weights: [0.38, 0.62] },
+  { visemes: ['I', 'O'], weights: [0.32, 0.68] },
+  { visemes: ['U'] },
+  { visemes: ['U', 'O'], weights: [0.34, 0.66] },
+  { visemes: ['U', 'E'], weights: [0.34, 0.66] },
+  { visemes: ['U', 'I'], weights: [0.38, 0.62] },
+  { visemes: ['I', 'U'], weights: [0.32, 0.68] },
+  { visemes: ['U'] },
+  { visemes: ['U', 'I'], weights: [0.38, 0.62] },
+  { visemes: ['I'] },
 ];
 
 const DIGIT_VISEMES: Record<string, Viseme[]> = {
@@ -356,15 +405,62 @@ function emitKana(b: TimelineBuilder, ch: string, charIndex: number, rate: numbe
     );
     return;
   }
-  for (const row of KANA_ROWS) {
-    const i = row.indexOf(hira);
-    if (i >= 0) {
-      const vowel = 'AIUEO'[i % 5] as Viseme;
-      emitSyllable(b, { visemes: [vowel], closed: false }, charIndex, 170 / rate, 30 / rate);
-      return;
+  if (hira !== ' ') {
+    for (const row of KANA_ROWS) {
+      const i = row.indexOf(hira);
+      if (i >= 0) {
+        const vowel = 'AIUEO'[i % 5] as Viseme;
+        emitSyllable(b, { visemes: [vowel], closed: false }, charIndex, 170 / rate, 30 / rate);
+        return;
+      }
     }
   }
   b.push('REST', 60 / rate, charIndex);
+}
+
+function hangulSyllableToVisemes(ch: string): SyllableShape {
+  const sIndex = ch.charCodeAt(0) - HANGUL_BASE;
+  const initial = Math.floor(sIndex / (HANGUL_JUNGSEONG_COUNT * HANGUL_JONGSEONG_COUNT));
+  const medial = Math.floor(
+    (sIndex % (HANGUL_JUNGSEONG_COUNT * HANGUL_JONGSEONG_COUNT)) / HANGUL_JONGSEONG_COUNT
+  );
+  const final = sIndex % HANGUL_JONGSEONG_COUNT;
+  const vowel = HANGUL_MEDIAL_SHAPES[medial] ?? { visemes: ['E'] as Viseme[] };
+  return {
+    visemes: vowel.visemes,
+    weights: vowel.weights,
+    bilabial: HANGUL_BILABIAL_INITIALS.has(initial) ? 'full' : 'none',
+    closed: HANGUL_CLOSED_FINALS.has(final),
+  };
+}
+
+function emitHangulSyllable(b: TimelineBuilder, ch: string, charIndex: number, rate: number): void {
+  const shape = hangulSyllableToVisemes(ch);
+  emitSyllable(b, shape, charIndex, 185 / rate, 36 / rate);
+}
+
+function emitHangulJamo(b: TimelineBuilder, ch: string, charIndex: number, rate: number): void {
+  const code = ch.charCodeAt(0);
+  if (code >= HANGUL_COMPAT_VOWEL_START && code <= HANGUL_COMPAT_VOWEL_END) {
+    const vowel = HANGUL_MEDIAL_SHAPES[code - HANGUL_COMPAT_VOWEL_START] ?? {
+      visemes: ['E'] as Viseme[],
+    };
+    emitSyllable(
+      b,
+      { visemes: vowel.visemes, weights: vowel.weights, bilabial: 'none', closed: false },
+      charIndex,
+      160 / rate,
+      20 / rate
+    );
+    return;
+  }
+  emitSyllable(
+    b,
+    { visemes: ['E'], bilabial: 'none', closed: false },
+    charIndex,
+    95 / rate,
+    15 / rate
+  );
 }
 
 function isVowelLetter(c: string, indexInWord: number): boolean {
@@ -446,6 +542,8 @@ export function buildVisemeTimelineSync(
   let utf16 = 0;
   let latinBuf = '';
   let latinStart = 0;
+  let nfdInitial = -1;
+  let nfdStartIdx = 0;
 
   const flushLatin = (): void => {
     if (!latinBuf) return;
@@ -456,6 +554,34 @@ export function buildVisemeTimelineSync(
   for (const ch of Array.from(text)) {
     const idx = utf16;
     utf16 += ch.length;
+
+    if (HANGUL_NFD_RE.test(ch)) {
+      flushLatin();
+      const code = ch.charCodeAt(0);
+      if (code >= HANGUL_NFD_L_START && code <= HANGUL_NFD_L_END) {
+        nfdInitial = code - HANGUL_NFD_L_START;
+        nfdStartIdx = idx;
+      } else if (code >= HANGUL_NFD_V_START && code <= HANGUL_NFD_V_END) {
+        const vowel = HANGUL_MEDIAL_SHAPES[code - HANGUL_NFD_V_START] ?? {
+          visemes: ['E'] as Viseme[],
+        };
+        const bilabial =
+          nfdInitial >= 0 && HANGUL_BILABIAL_INITIALS.has(nfdInitial) ? 'full' : 'none';
+        const startIdx = nfdInitial >= 0 ? nfdStartIdx : idx;
+        nfdInitial = -1;
+        emitSyllable(
+          b,
+          { visemes: vowel.visemes, weights: vowel.weights, bilabial, closed: false },
+          startIdx,
+          185 / safeRate,
+          36 / safeRate
+        );
+      } else {
+        nfdInitial = -1;
+      }
+      continue;
+    }
+    nfdInitial = -1;
 
     if (LATIN_RE.test(ch)) {
       if (!latinBuf) latinStart = idx;
@@ -475,6 +601,10 @@ export function buildVisemeTimelineSync(
       );
     } else if (KANA_RE.test(ch)) {
       emitKana(b, ch, idx, safeRate);
+    } else if (HANGUL_SYLLABLE_RE.test(ch)) {
+      emitHangulSyllable(b, ch, idx, safeRate);
+    } else if (HANGUL_JAMO_RE.test(ch)) {
+      emitHangulJamo(b, ch, idx, safeRate);
     } else if (DIGIT_RE.test(ch)) {
       emitSyllable(
         b,

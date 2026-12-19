@@ -22,16 +22,16 @@ test('projectTiltToScreen rotates pitch/roll cleanly across portrait and landsca
   assert.ok(Math.abs(portrait.rollDeg - 10) < 1e-6);
 
   const landscapeLeft = projectTiltToScreen(20, 10, 90);
-  assert.ok(Math.abs(landscapeLeft.rollDeg - -20) < 1e-6);
-  assert.ok(Math.abs(landscapeLeft.pitchDeg - 10) < 1e-6);
+  assert.ok(Math.abs(landscapeLeft.rollDeg - 20) < 1e-6);
+  assert.ok(Math.abs(landscapeLeft.pitchDeg - -10) < 1e-6);
 
   const upsideDown = projectTiltToScreen(20, 10, 180);
   assert.ok(Math.abs(upsideDown.pitchDeg - -20) < 1e-6);
   assert.ok(Math.abs(upsideDown.rollDeg - -10) < 1e-6);
 
   const landscapeRight = projectTiltToScreen(20, 10, 270);
-  assert.ok(Math.abs(landscapeRight.rollDeg - 20) < 1e-6);
-  assert.ok(Math.abs(landscapeRight.pitchDeg - -10) < 1e-6);
+  assert.ok(Math.abs(landscapeRight.rollDeg - -20) < 1e-6);
+  assert.ok(Math.abs(landscapeRight.pitchDeg - 10) < 1e-6);
 });
 
 test('computeGravityTiltFromAccel derives stable fallback angles and rejects invalid/zero vectors', async () => {

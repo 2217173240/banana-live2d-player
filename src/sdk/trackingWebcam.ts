@@ -7,6 +7,8 @@ export {
   DEFAULT_MEDIAPIPE_MODEL_PATH,
   DEFAULT_MEDIAPIPE_WASM_PATH,
   WebcamFaceTracker,
+  computeMonotonicVideoTimestampMs,
+  isVideoFrameReady,
   mapWebcamBodyPosition,
   mapWebcamHeadAngles,
   matrixToEulerDeg,

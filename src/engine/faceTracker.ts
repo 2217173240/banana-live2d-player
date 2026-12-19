@@ -39,8 +39,53 @@ export interface WebcamFaceTrackerOptions {
 const DEFAULT_WEBCAM_DEPTH_Z = -40;
 
 function clamp(v: number, lo: number, hi: number): number {
+  if (!Number.isFinite(v)) return lo <= 0 && hi >= 0 ? 0 : lo;
   const clamped = Math.max(lo, Math.min(hi, v));
   return clamped === 0 ? 0 : clamped;
+}
+
+function createIdleTelemetry(active: boolean, fps: number): TrackingTelemetry {
+  return {
+    active,
+    fps,
+    faceDetected: false,
+    confidence: 0,
+    headYaw: 0,
+    headPitch: 0,
+    headRoll: 0,
+    jawOpen: 0,
+    eyeBlinkL: 0,
+    eyeBlinkR: 0,
+  };
+}
+
+/**
+ * Checks whether an HTMLVideoElement has decoded a non-empty frame that can be
+ * safely passed to MediaPipe `detectForVideo()`.
+ */
+export function isVideoFrameReady(
+  video: Pick<HTMLVideoElement, 'readyState' | 'videoWidth' | 'videoHeight'> | null | undefined
+): boolean {
+  if (!video || video.readyState < 2) return false;
+  return (
+    Number.isFinite(video.videoWidth) &&
+    Number.isFinite(video.videoHeight) &&
+    video.videoWidth > 0 &&
+    video.videoHeight > 0
+  );
+}
+
+/**
+ * Computes a strictly increasing non-negative integer millisecond timestamp for
+ * MediaPipe VIDEO-mode `detectForVideo()`, protecting against coarse clocks
+ * (Firefox/Safari 1-2ms quantization) and reused landmarker instances across restarts.
+ */
+export function computeMonotonicVideoTimestampMs(nowMs: number, lastTimestampMs: number): number {
+  const raw = Number.isFinite(nowMs) ? Math.floor(nowMs) : 0;
+  if (!Number.isFinite(lastTimestampMs) || lastTimestampMs < 0) {
+    return Math.max(0, raw);
+  }
+  return Math.max(raw, Math.floor(lastTimestampMs) + 1);
 }
 
 function applyDeadzone(delta: number, dz: number): number {
@@ -207,10 +252,12 @@ export class WebcamFaceTracker {
   private lastVideoFrameSeq = -1;
   private videoFrameVideo: HTMLVideoElement | null = null;
   private videoFrameCallbackId: number | null = null;
+  private lastDetectTimestampMs = -1;
   private lastStepMs = performance.now();
   private frameCounter = 0;
   private fpsTimestamp = performance.now();
   private currentFps = 0;
+  private lastTelemetry: TrackingTelemetry | null = null;
 
   private calibration: CalibrationOffsets = { yaw: 0, pitch: 0, roll: 0, mouthOpen: 0 };
   private lastRawPose: {
@@ -370,6 +417,7 @@ export class WebcamFaceTracker {
     this.clearVideoFrameWatcher();
     this.resetVideoFrameDedupe();
     this.latestLandmarks = [];
+    this.lastTelemetry = null;
     this.filters.clear();
     this.smoothed = {};
     this.hasPoseSample = false;
@@ -453,23 +501,15 @@ export class WebcamFaceTracker {
     config: FaceTrackingConfig,
     options?: { petEyeCompensation?: boolean }
   ): { params: Partial<ParamValues> | null; telemetry: TrackingTelemetry } {
-    if (!this.running || !this.video || !this.landmarker || this.video.readyState < 2) {
+    if (!this.running || !this.video || !this.landmarker || !isVideoFrameReady(this.video)) {
       this.lastVideoTime = -1;
       this.lastVideoFrameSeq = -1;
+      this.latestLandmarks = [];
+      this.lastTelemetry = null;
+      this.smoothed = {};
       return {
         params: null,
-        telemetry: {
-          active: this.running,
-          fps: this.currentFps,
-          faceDetected: false,
-          confidence: 0,
-          headYaw: 0,
-          headPitch: 0,
-          headRoll: 0,
-          jawOpen: 0,
-          eyeBlinkL: 0,
-          eyeBlinkR: 0,
-        },
+        telemetry: createIdleTelemetry(this.running, this.running ? this.currentFps : 0),
       };
     }
 
@@ -479,19 +519,17 @@ export class WebcamFaceTracker {
       ? this.videoFrameSeq !== this.lastVideoFrameSeq
       : this.video.currentTime !== this.lastVideoTime;
     if (!hasNewVideoFrame) {
+      if (this.latestLandmarks.length === 0 || !this.lastTelemetry) {
+        return {
+          params: null,
+          telemetry: createIdleTelemetry(true, this.currentFps),
+        };
+      }
       return {
         params: Object.keys(this.smoothed).length ? this.smoothed : null,
         telemetry: {
-          active: true,
+          ...this.lastTelemetry,
           fps: this.currentFps,
-          faceDetected: this.latestLandmarks.length > 0,
-          confidence: this.latestLandmarks.length > 0 ? 0.96 : 0,
-          headYaw: this.smoothed.ParamAngleX ?? 0,
-          headPitch: this.smoothed.ParamAngleY ?? 0,
-          headRoll: this.smoothed.ParamAngleZ ?? 0,
-          jawOpen: this.smoothed.ParamMouthOpenY ?? 0,
-          eyeBlinkL: 1 - (this.smoothed.ParamEyeLOpen ?? 1),
-          eyeBlinkR: 1 - (this.smoothed.ParamEyeROpen ?? 1),
         },
       };
     }
@@ -500,6 +538,23 @@ export class WebcamFaceTracker {
     this.lastStepMs = now;
     this.lastVideoTime = this.video.currentTime;
     this.lastVideoFrameSeq = this.videoFrameSeq;
+
+    const detectTimestampMs = computeMonotonicVideoTimestampMs(now, this.lastDetectTimestampMs);
+    this.lastDetectTimestampMs = detectTimestampMs;
+
+    let result: ReturnType<FaceLandmarker['detectForVideo']>;
+    try {
+      result = this.landmarker.detectForVideo(this.video, detectTimestampMs);
+    } catch {
+      this.latestLandmarks = [];
+      this.lastTelemetry = null;
+      this.smoothed = {};
+      return {
+        params: null,
+        telemetry: createIdleTelemetry(true, this.currentFps),
+      };
+    }
+
     this.frameCounter++;
     if (now - this.fpsTimestamp >= 1000) {
       this.currentFps = Math.round((this.frameCounter * 1000) / (now - this.fpsTimestamp));
@@ -507,25 +562,17 @@ export class WebcamFaceTracker {
       this.fpsTimestamp = now;
     }
 
-    const result = this.landmarker.detectForVideo(this.video, now);
-    const hasFace = result.faceLandmarks && result.faceLandmarks.length > 0;
+    const hasFace = Boolean(
+      Array.isArray(result?.faceLandmarks?.[0]) && result.faceLandmarks[0].length > 0
+    );
 
     if (!hasFace) {
       this.latestLandmarks = [];
+      this.lastTelemetry = null;
+      this.smoothed = {};
       return {
         params: null,
-        telemetry: {
-          active: true,
-          fps: this.currentFps,
-          faceDetected: false,
-          confidence: 0,
-          headYaw: 0,
-          headPitch: 0,
-          headRoll: 0,
-          jawOpen: 0,
-          eyeBlinkL: 0,
-          eyeBlinkR: 0,
-        },
+        telemetry: createIdleTelemetry(true, this.currentFps),
       };
     }
 
@@ -746,20 +793,23 @@ export class WebcamFaceTracker {
       this.smoothed[key] = f.filter(val, dt);
     }
 
+    const telemetry: TrackingTelemetry = {
+      active: true,
+      fps: this.currentFps,
+      faceDetected: true,
+      confidence: 0.97,
+      headYaw: yawDeg,
+      headPitch: pitchDeg,
+      headRoll: rollDeg,
+      jawOpen: mouthOpenY,
+      eyeBlinkL: clamp(blinkL, 0, 1),
+      eyeBlinkR: clamp(blinkR, 0, 1),
+    };
+    this.lastTelemetry = telemetry;
+
     return {
       params: this.smoothed,
-      telemetry: {
-        active: true,
-        fps: this.currentFps,
-        faceDetected: true,
-        confidence: 0.97,
-        headYaw: yawDeg,
-        headPitch: pitchDeg,
-        headRoll: rollDeg,
-        jawOpen: mouthOpenY,
-        eyeBlinkL: blinkL,
-        eyeBlinkR: blinkR,
-      },
+      telemetry,
     };
   }
 }

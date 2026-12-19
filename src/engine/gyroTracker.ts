@@ -39,7 +39,7 @@ export interface GyroStepResult {
 
 export type GyroStartResult =
   | { ok: true }
-  | { ok: false; reason: 'insecure_context' | 'unsupported' | 'denied' };
+  | { ok: false; reason: 'insecure_context' | 'unsupported' | 'denied' | 'cancelled' };
 
 interface DeviceEventWithPermission {
   requestPermission?: () => Promise<'granted' | 'denied'>;
@@ -72,12 +72,15 @@ export function projectTiltToScreen(
   rawRollDeg: number,
   screenAngleDeg: number
 ): GyroTiltAngles {
-  const rad = (screenAngleDeg * Math.PI) / 180;
+  const safeAngle = Number.isFinite(screenAngleDeg) ? screenAngleDeg : 0;
+  const rad = (safeAngle * Math.PI) / 180;
   const cosA = Math.cos(rad);
   const sinA = Math.sin(rad);
-  // Matches standard mobile screen rotation (0=portrait, 90=landscape-left, -90/270=landscape-right)
-  const rollDeg = rawRollDeg * cosA - rawPitchDeg * sinA;
-  const pitchDeg = rawPitchDeg * cosA + rawRollDeg * sinA;
+  // Screen basis in device coordinates for CCW screen rotation angle θ (0=portrait,
+  // 90=landscape-left, 180=upside-down, 270/-90=landscape-right):
+  // e_screenX = (cos θ, -sin θ), e_screenY = (sin θ, cos θ).
+  const pitchDeg = rawPitchDeg * cosA - rawRollDeg * sinA;
+  const rollDeg = rawRollDeg * cosA + rawPitchDeg * sinA;
   return { pitchDeg, rollDeg };
 }
 
@@ -198,6 +201,7 @@ function getScreenOrientationAngle(): number {
  */
 export class DeviceGyroTracker {
   private running = false;
+  private sessionSeq = 0;
   private orientationSeen = false;
   private hasReading = false;
   private originPitch: number | null = null;
@@ -250,37 +254,40 @@ export class DeviceGyroTracker {
       return { ok: false, reason: 'unsupported' };
     }
 
+    // Invalidate any prior session or pending permission request synchronously
+    // so iOS 13+ requestPermission() still executes inside the user gesture tick.
+    this.detachAndReset();
+    const session = ++this.sessionSeq;
+
     // Request iOS 13+ permissions synchronously within the user gesture tick
     const permissionChecks: Array<Promise<'granted' | 'denied'>> = [];
     if (typeof OrientationCtor?.requestPermission === 'function') {
-      permissionChecks.push(OrientationCtor.requestPermission());
+      try {
+        permissionChecks.push(OrientationCtor.requestPermission());
+      } catch (err) {
+        permissionChecks.push(Promise.reject(err));
+      }
     }
     if (typeof MotionCtor?.requestPermission === 'function') {
-      permissionChecks.push(MotionCtor.requestPermission());
+      try {
+        permissionChecks.push(MotionCtor.requestPermission());
+      } catch (err) {
+        permissionChecks.push(Promise.reject(err));
+      }
     }
 
     if (permissionChecks.length > 0) {
       const results = await Promise.allSettled(permissionChecks);
+      if (session !== this.sessionSeq) {
+        return { ok: false, reason: 'cancelled' };
+      }
       const anyGranted = results.some((r) => r.status === 'fulfilled' && r.value === 'granted');
       if (!anyGranted) {
         return { ok: false, reason: 'denied' };
       }
     }
 
-    this.stop();
     this.running = true;
-    this.orientationSeen = false;
-    this.hasReading = false;
-    this.originPitch = null;
-    this.originRoll = null;
-    this.targetPitch = 0;
-    this.targetRoll = 0;
-    this.smoothPitch = 0;
-    this.smoothRoll = 0;
-    this.impulseX = 0;
-    this.impulseY = 0;
-    this.prevGravX = null;
-    this.prevGravY = null;
     this.onUnavailableCb = callbacks?.onUnavailable ?? null;
     this.onFirstReadingCb = callbacks?.onFirstReading ?? null;
 
@@ -291,7 +298,7 @@ export class DeviceGyroTracker {
 
     const timeoutMs = callbacks?.timeoutMs ?? 1800;
     this.watchdogTimer = window.setTimeout(() => {
-      if (this.running && !this.hasReading) {
+      if (this.running && !this.hasReading && this.sessionSeq === session) {
         const cb = this.onUnavailableCb;
         this.stop();
         cb?.();
@@ -302,14 +309,19 @@ export class DeviceGyroTracker {
   }
 
   public stop(): void {
+    this.sessionSeq += 1;
+    this.detachAndReset();
+  }
+
+  private detachAndReset(): void {
     if (this.watchdogTimer !== null && typeof window !== 'undefined') {
-      window.clearTimeout(this.watchdogTimer);
+      window.clearTimeout?.(this.watchdogTimer);
       this.watchdogTimer = null;
     }
     if (typeof window !== 'undefined') {
-      window.removeEventListener('deviceorientation', this.handleOrientation);
-      window.removeEventListener('devicemotion', this.handleMotion);
-      window.removeEventListener('orientationchange', this.handleScreenOrientationChange);
+      window.removeEventListener?.('deviceorientation', this.handleOrientation);
+      window.removeEventListener?.('devicemotion', this.handleMotion);
+      window.removeEventListener?.('orientationchange', this.handleScreenOrientationChange);
       window.screen?.orientation?.removeEventListener?.(
         'change',
         this.handleScreenOrientationChange
@@ -320,6 +332,10 @@ export class DeviceGyroTracker {
     this.hasReading = false;
     this.originPitch = null;
     this.originRoll = null;
+    this.targetPitch = 0;
+    this.targetRoll = 0;
+    this.smoothPitch = 0;
+    this.smoothRoll = 0;
     this.impulseX = 0;
     this.impulseY = 0;
     this.prevGravX = null;

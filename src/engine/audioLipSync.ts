@@ -102,9 +102,22 @@ export function analyzeAudioBuffer(buffer: AudioBuffer, hopMs = 10): AudioLipAna
     rawZcr[f] = (crossings / count) * (sr * 0.5);
   }
 
-  // Adaptive noise floor and peak calibration (handles quiet / loud cloud voices)
-  const noiseFloor = Math.max(0.004, percentile(rawRms, 0.12) * 1.45);
-  const peakCeil = Math.max(noiseFloor + 0.04, percentile(rawRms, 0.94));
+  // Adaptive noise floor and peak calibration (handles quiet / loud cloud voices
+  // as well as compact, tightly trimmed utterances with little or no silent padding).
+  const ABS_NOISE_FLOOR = 0.004;
+  // Above ~-32 dBFS, a sustained low-percentile frame is voiced speech rather than ambient noise.
+  const MAX_AMBIENT_NOISE_RMS = 0.025;
+  const p05 = percentile(rawRms, 0.05);
+  const p94 = percentile(rawRms, 0.94);
+
+  let noiseFloor = ABS_NOISE_FLOOR;
+  if (p94 <= MAX_AMBIENT_NOISE_RMS) {
+    noiseFloor = Math.max(ABS_NOISE_FLOOR, p05 * 1.45);
+  } else if (p05 <= MAX_AMBIENT_NOISE_RMS && p05 <= p94 * 0.25) {
+    // Low percentile sits within ambient-noise range and >=12 dB below speech peak.
+    noiseFloor = Math.max(ABS_NOISE_FLOOR, p05 * 1.45);
+  }
+  const peakCeil = Math.max(noiseFloor + 0.04, p94);
   const dynSpan = Math.max(0.03, peakCeil - noiseFloor);
 
   const energy = new Float32Array(frameCount);
@@ -186,6 +199,31 @@ export function analyzeAudioBuffer(buffer: AudioBuffer, hopMs = 10): AudioLipAna
     voiced,
     islands,
   };
+}
+
+/**
+ * Returns true when pre-scanned audio contains sustained audible energy (excluding silence or a stray click).
+ * Used to decide whether a zero-island analysis should fall back to a scaled viseme timeline
+ * rather than locking the mouth closed.
+ */
+export function hasAudibleEnergy(analysis: AudioLipAnalysis, minEnergy = 0.045): boolean {
+  const n = analysis.energy.length;
+  if (n === 0) return false;
+  let activeFrames = 0;
+  let run = 0;
+  let maxRun = 0;
+  for (let i = 0; i < n; i++) {
+    if (analysis.energy[i] >= minEnergy) {
+      activeFrames++;
+      run++;
+      if (run > maxRun) maxRun = run;
+    } else {
+      run = 0;
+    }
+  }
+  const hopMs = Number.isFinite(analysis.hopMs) && analysis.hopMs > 0 ? analysis.hopMs : 10;
+  const minFrames = Math.min(n, Math.max(1, Math.round(40 / hopMs)));
+  return maxRun >= minFrames && activeFrames / n >= 0.05;
 }
 
 /** Linearly samples the pre-analysed envelope at a given millisecond (supports lookahead). */
