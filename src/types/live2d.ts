@@ -528,17 +528,6 @@ export const PARAM_DEFINITIONS: ParamDefinition[] = [
     defaultValue: 0,
     step: 0.01,
   },
-  {
-    // Drives nothing by itself: a rig's blends show its heart layers with it.
-    id: 'ParamEyeHeart',
-    label: 'Heart Eyes',
-    labelZh: '爱心眼',
-    group: 'eyes',
-    min: 0,
-    max: 1,
-    defaultValue: 0,
-    step: 0.01,
-  },
 
   // Brows
   {
@@ -819,28 +808,6 @@ export const PARAM_DEFINITIONS: ParamDefinition[] = [
     step: 0.02,
   },
   {
-    // Drives nothing by itself: a rig's blends swap in its other arms (a raised pose) with it.
-    id: 'ParamPose',
-    label: 'Pose',
-    labelZh: '姿势切换',
-    group: 'body',
-    min: 0,
-    max: 1,
-    defaultValue: 0,
-    step: 0.01,
-  },
-  {
-    // A second pose of the same kind.
-    id: 'ParamPoseB',
-    label: 'Pose B',
-    labelZh: '姿势切换 B',
-    group: 'body',
-    min: 0,
-    max: 1,
-    defaultValue: 0,
-    step: 0.01,
-  },
-  {
     id: 'ParamBreath',
     label: 'Breath',
     labelZh: '呼吸',
@@ -1081,6 +1048,42 @@ export const PARAM_DEFINITIONS: ParamDefinition[] = [
     defaultValue: 0,
     step: 0.01,
     readOnlyPhysics: true,
+  },
+
+  // New parameters go at the end: the studio sends frames to OBS as a bare list in this order,
+  // and a source that still runs an older version only reads the start of it.
+  {
+    // Drives nothing by itself: a rig's blends show its heart layers with it.
+    id: 'ParamEyeHeart',
+    label: 'Heart Eyes',
+    labelZh: '爱心眼',
+    group: 'eyes',
+    min: 0,
+    max: 1,
+    defaultValue: 0,
+    step: 0.01,
+  },
+  {
+    // Drives nothing by itself: a rig's blends swap in its other arms (a raised pose) with it.
+    id: 'ParamPose',
+    label: 'Pose',
+    labelZh: '姿势切换',
+    group: 'body',
+    min: 0,
+    max: 1,
+    defaultValue: 0,
+    step: 0.01,
+  },
+  {
+    // A second pose of the same kind.
+    id: 'ParamPoseB',
+    label: 'Pose B',
+    labelZh: '姿势切换 B',
+    group: 'body',
+    min: 0,
+    max: 1,
+    defaultValue: 0,
+    step: 0.01,
   },
 ];
 
