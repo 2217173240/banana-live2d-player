@@ -72,6 +72,10 @@ export class WebcamFaceTracker {
   running
   sessionSeq
   lastVideoTime
+  videoFrameSeq
+  lastVideoFrameSeq
+  videoFrameVideo
+  videoFrameCallbackId
   lastStepMs
   frameCounter
   fpsTimestamp
@@ -87,6 +91,9 @@ export class WebcamFaceTracker {
   async start(_, _, _) {}
   async attachVideo(_) {}
   stop() {}
+  clearVideoFrameWatcher() {}
+  resetVideoFrameDedupe() {}
+  startVideoFrameWatcher(_) {}
   calibrateNeutral() {}
   getLandmarks() {}
   isRunning() {}
@@ -98,6 +105,7 @@ export class WebcamFaceTracker {
 export function computeArkitMouthCheekParams(_) {}
 export function computeEyeAndGazeParams(_) {}
 export function computeGravityTiltFromAccel(_, _, _) {}
+export function createWebcamFramePacer() {}
 export function evaluateIphoneStatusAutoMode(_) {}
 export function fineMouthFromTracking(_, _, _, _) {}
 export function hasNonZeroEyeVector(_) {}
@@ -112,6 +120,7 @@ export function matrixToEulerDeg(_) {}
 export function matrixToTranslation(_) {}
 export function mergeTrackingConfig(_, _) {}
 export function mouthOpenWithTongue(_, _) {}
+export function normalizeWebcamFpsLimit(_) {}
 export function planTrackingSourceSwitch(_) {}
 export function projectAccelToScreen(_, _, _) {}
 export function projectTiltToScreen(_, _, _) {}
@@ -120,6 +129,7 @@ export function resolveEffectiveTrackingSource(_) {}
 export function resolveInitialTrackingSource(_) {}
 export function resolveWebcamUiActive(_) {}
 export function restorePrivacyModeConfig(_) {}
+export function shouldPaceWebcamFrame(_, _, _) {}
 export function shouldPromptBeforeDisablingPrivacy(_) {}
 export function shouldResetTelemetryOnModeChange(_) {}
 export function shouldRestorePrivacyOnModeChange(_) {}
@@ -135,4 +145,5 @@ export var DEFAULT_FACE_TRACKING_CONFIG /* const */
 export var DEFAULT_MEDIAPIPE_MODEL_PATH /* const */
 export var DEFAULT_MEDIAPIPE_WASM_PATH /* const */
 export var PRIVACY_OFF_WARN_DISMISSED_KEY /* const */
+export var WEBCAM_FPS_LIMIT_OPTIONS /* const */
 // #endregion

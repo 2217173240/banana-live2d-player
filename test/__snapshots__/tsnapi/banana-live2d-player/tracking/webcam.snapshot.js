@@ -11,6 +11,10 @@ export class WebcamFaceTracker {
   running
   sessionSeq
   lastVideoTime
+  videoFrameSeq
+  lastVideoFrameSeq
+  videoFrameVideo
+  videoFrameCallbackId
   lastStepMs
   frameCounter
   fpsTimestamp
@@ -26,6 +30,9 @@ export class WebcamFaceTracker {
   async start(_, _, _) {}
   async attachVideo(_) {}
   stop() {}
+  clearVideoFrameWatcher() {}
+  resetVideoFrameDedupe() {}
+  startVideoFrameWatcher(_) {}
   calibrateNeutral() {}
   getLandmarks() {}
   isRunning() {}
@@ -34,13 +41,17 @@ export class WebcamFaceTracker {
 // #endregion
 
 // #region Functions
+export function createWebcamFramePacer() {}
 export function mapWebcamBodyPosition(_, _, _, _, _) {}
 export function mapWebcamHeadAngles(_, _, _, _) {}
 export function matrixToEulerDeg(_) {}
 export function matrixToTranslation(_) {}
+export function normalizeWebcamFpsLimit(_) {}
+export function shouldPaceWebcamFrame(_, _, _) {}
 // #endregion
 
 // #region Variables
 export var DEFAULT_MEDIAPIPE_MODEL_PATH /* const */
 export var DEFAULT_MEDIAPIPE_WASM_PATH /* const */
+export var WEBCAM_FPS_LIMIT_OPTIONS /* const */
 // #endregion

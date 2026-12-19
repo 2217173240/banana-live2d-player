@@ -352,6 +352,7 @@ type TrackingSource$1 = 'iphone' | 'webcam';
 
 // #region Other
 export { createDefaultTrackingConfig }
+export { createWebcamFramePacer }
 export { DEFAULT_FACE_TRACKING_CONFIG }
 export { DEFAULT_MEDIAPIPE_MODEL_PATH }
 export { DEFAULT_MEDIAPIPE_WASM_PATH }
@@ -362,12 +363,17 @@ export { mapWebcamHeadAngles }
 export { matrixToEulerDeg }
 export { matrixToTranslation }
 export { mergeTrackingConfig }
+export { normalizeWebcamFpsLimit }
 export { PhysicsExternalForce }
 export { SharedStudioControl }
+export { shouldPaceWebcamFrame }
 export { TrackingMode }
 export { TrackingSource }
 export { TrackingTelemetry }
+export { WEBCAM_FPS_LIMIT_OPTIONS }
 export { WebcamFaceTracker }
 export { WebcamFaceTrackerOptions }
+export { WebcamFpsLimit }
+export { WebcamFramePacer }
 export { WebcamHeadAngles }
 // #endregion

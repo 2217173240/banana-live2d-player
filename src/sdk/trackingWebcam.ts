@@ -14,3 +14,11 @@ export {
   type WebcamFaceTrackerOptions,
   type WebcamHeadAngles,
 } from '../engine/faceTracker.ts';
+export {
+  WEBCAM_FPS_LIMIT_OPTIONS,
+  createWebcamFramePacer,
+  normalizeWebcamFpsLimit,
+  shouldPaceWebcamFrame,
+  type WebcamFramePacer,
+} from '../engine/webcamFramePacing.ts';
+export type { WebcamFpsLimit } from '../types/live2d.ts';

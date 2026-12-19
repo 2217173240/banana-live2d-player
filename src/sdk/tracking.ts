@@ -21,6 +21,13 @@ export * from '../engine/trackingMouth.ts';
 export * from '../engine/petFaceCompensation.ts';
 export * from '../engine/trackingSourceState.ts';
 export {
+  WEBCAM_FPS_LIMIT_OPTIONS,
+  createWebcamFramePacer,
+  normalizeWebcamFpsLimit,
+  shouldPaceWebcamFrame,
+  type WebcamFramePacer,
+} from '../engine/webcamFramePacing.ts';
+export {
   DEFAULT_FACE_TRACKING_CONFIG,
   createDefaultTrackingConfig,
   mergeTrackingConfig,
@@ -31,4 +38,5 @@ export {
   type TrackingMode,
   type TrackingSource,
   type TrackingTelemetry,
+  type WebcamFpsLimit,
 } from '../types/live2d.ts';

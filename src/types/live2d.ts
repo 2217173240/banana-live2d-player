@@ -247,6 +247,8 @@ export interface PhysicsExternalForce {
 
 export type TrackingMode = 'manual' | 'cursor' | 'gyro' | 'demo' | 'webcam';
 export type TrackingSource = 'webcam' | 'iphone';
+/** Optional webcam face-tracking frame rate cap (`0` = unlimited / native monitor rate). */
+export type WebcamFpsLimit = 0 | 30 | 60;
 
 export interface IPhoneBridgeStatus {
   connected: boolean;
@@ -277,6 +279,8 @@ export interface FaceTrackingConfig {
   mouthSensitivity: number;
   showLandmarks: boolean;
   audioLipSync: boolean;
+  /** Optional FPS cap when webcam tracking is active (`0` = unlimited). */
+  webcamFpsLimit: WebcamFpsLimit;
 }
 
 /** The tracking settings a new session starts with: follow the cursor, and keep the camera picture to itself. */
@@ -290,13 +294,14 @@ export const DEFAULT_FACE_TRACKING_CONFIG = Object.freeze<FaceTrackingConfig>({
   mouthSensitivity: 1.15,
   showLandmarks: true,
   audioLipSync: false,
+  webcamFpsLimit: 0,
 });
 
 const TRACKING_MODES: readonly TrackingMode[] = ['cursor', 'demo', 'webcam', 'manual', 'gyro'];
 
 /** What kind of value each tracking setting takes. */
 const TRACKING_SETTING_KINDS: {
-  readonly [K in keyof FaceTrackingConfig]: 'mode' | 'switch' | 'amount';
+  readonly [K in keyof FaceTrackingConfig]: 'mode' | 'switch' | 'amount' | 'fpsLimit';
 } = {
   mode: 'mode',
   mirror: 'switch',
@@ -307,6 +312,7 @@ const TRACKING_SETTING_KINDS: {
   mouthSensitivity: 'amount',
   showLandmarks: 'switch',
   audioLipSync: 'switch',
+  webcamFpsLimit: 'fpsLimit',
 };
 
 /**
@@ -329,7 +335,9 @@ export function mergeTrackingConfig(
         ? typeof value === 'boolean'
         : kind === 'amount'
           ? typeof value === 'number' && Number.isFinite(value)
-          : (TRACKING_MODES as readonly unknown[]).includes(value);
+          : kind === 'fpsLimit'
+            ? value === 0 || value === 30 || value === 60
+            : (TRACKING_MODES as readonly unknown[]).includes(value);
     if (usable) settings[name] = value;
   }
   return merged;
