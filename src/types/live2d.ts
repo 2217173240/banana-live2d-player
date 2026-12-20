@@ -114,6 +114,8 @@ export interface Live2DPartMeta {
   group: (typeof PART_GROUPS)[number];
   src: string;
   zIndex: number;
+  /** Optional relative draw-order anchor resolved against part IDs or semantic layer tokens. */
+  zAnchor?: PartZAnchor;
   pivot: [number, number];
   bounds: PartRect;
   meshCols: number;
@@ -217,9 +219,22 @@ export interface PartDrape {
   amp?: number;
 }
 
+export type PartGripMode = 'blend' | 'rigid' | 'pendulum';
+
+export interface PartZAnchor {
+  above?: string;
+  below?: string;
+}
+
 export interface PartGrip {
   part: string;
   at: [number, number];
+  /** Optional grip transfer mode: `'blend'` (default), `'rigid'`, or `'pendulum'`. */
+  mode?: PartGripMode;
+  /** Optional second rest-pose anchor (canvas px) enabling rigid 2-point similarity tracking. */
+  at2?: [number, number];
+  /** Optional target part for `at2` when distinct from `part`. */
+  part2?: string;
 }
 
 export interface ExpressionPreset {

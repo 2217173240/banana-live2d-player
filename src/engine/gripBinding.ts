@@ -7,6 +7,17 @@
  * row-major with (cols + 1) * (rows + 1) vertices.
  */
 
+import type { PartGrip, PartGripMode } from '../types/live2d.ts';
+
+export function resolveEffectiveGripMode(
+  grip: Readonly<PartGrip>,
+  isPendantRole: boolean
+): PartGripMode {
+  if (grip.mode) return grip.mode;
+  if (grip.at2) return 'rigid';
+  return isPendantRole ? 'pendulum' : 'blend';
+}
+
 export interface GripGridMesh {
   readonly positions: Float32Array;
   readonly cols: number;
@@ -132,5 +143,109 @@ export function applyGripOffsetInPlace(
     if (w <= 0) continue;
     deformed[i] += dx * w;
     deformed[i + 1] += dy * w;
+  }
+}
+
+/** Translates every vertex rigidly by `(dx, dy)` (constant weight 1.0). */
+export function applyRigidGripOffsetInPlace(deformed: Float32Array, dx: number, dy: number): void {
+  if (Math.abs(dx) < 1e-4 && Math.abs(dy) < 1e-4) return;
+  for (let i = 0; i < deformed.length; i += 2) {
+    deformed[i] += dx;
+    deformed[i + 1] += dy;
+  }
+}
+
+/**
+ * Evaluates the per-part world-space pendulum swing angle `theta` (radians, clamped to [-0.35, 0.35])
+ * for a `pendant` part from its dynamic lag delta. Returns 0 when `delta === 0` or `physicsScale === 0`.
+ */
+export function evalPendantSwingAngle(delta: number, physicsScale: number): number {
+  if (delta === 0 || physicsScale === 0) return 0;
+  const theta = -0.3 * physicsScale * delta;
+  return theta < -0.35 ? -0.35 : theta > 0.35 ? 0.35 : theta;
+}
+
+/**
+ * Rotates a pendant mesh rigidly in rest space around `(pivotX, pivotY)` by `theta` radians
+ * without applying head or body roll, preserving world-plumb orientation.
+ * Copies `base` bit-for-bit when `theta === 0`.
+ */
+export function deformPendantRestInPlace(
+  base: Readonly<Float32Array>,
+  deformed: Float32Array,
+  pivotX: number,
+  pivotY: number,
+  theta: number
+): void {
+  if (theta === 0) {
+    deformed.set(base);
+    return;
+  }
+  const cosT = Math.cos(theta);
+  const sinT = Math.sin(theta);
+  for (let i = 0; i < base.length; i += 2) {
+    const rx = base[i] - pivotX;
+    const ry = base[i + 1] - pivotY;
+    deformed[i] = pivotX + rx * cosT - ry * sinT;
+    deformed[i + 1] = pivotY + rx * sinT + ry * cosT;
+  }
+}
+
+/**
+ * Maps rest-pose vertices `base` into `deformed` via the 2D similarity transform carrying
+ * rest anchors `(ax1, ay1), (ax2, ay2)` onto live target points `(tx1, ty1), (tx2, ty2)`.
+ * Exact bit-identical copy when targets equal rest anchors; scale clamped to [0.45, 2.2].
+ */
+export function applySimilarityGripFromRestInPlace(
+  deformed: Float32Array,
+  base: Readonly<Float32Array>,
+  ax1: number,
+  ay1: number,
+  ax2: number,
+  ay2: number,
+  tx1: number,
+  ty1: number,
+  tx2: number,
+  ty2: number
+): void {
+  const sx = ax2 - ax1;
+  const sy = ay2 - ay1;
+  const s2 = sx * sx + sy * sy;
+  if (s2 < 1e-4) {
+    const dx = tx1 - ax1;
+    const dy = ty1 - ay1;
+    if (dx === 0 && dy === 0) {
+      deformed.set(base);
+      return;
+    }
+    for (let i = 0; i < base.length; i += 2) {
+      deformed[i] = base[i] + dx;
+      deformed[i + 1] = base[i + 1] + dy;
+    }
+    return;
+  }
+  const tx = tx2 - tx1;
+  const ty = ty2 - ty1;
+  if (tx === sx && ty === sy && tx1 === ax1 && ty1 === ay1) {
+    deformed.set(base);
+    return;
+  }
+  let a = (tx * sx + ty * sy) / s2;
+  let b = (ty * sx - tx * sy) / s2;
+  const scale = Math.hypot(a, b);
+  if (scale < 0.45 && scale > 1e-6) {
+    const f = 0.45 / scale;
+    a *= f;
+    b *= f;
+  } else if (scale > 2.2) {
+    const f = 2.2 / scale;
+    a *= f;
+    b *= f;
+  }
+  for (let i = 0; i < base.length; i += 2) {
+    const rx = base[i] - ax1;
+    const ry = base[i + 1] - ay1;
+    deformed[i] = tx1 + a * rx - b * ry;
+    deformed[i + 1] = ty1 + b * rx + a * ry;
   }
 }

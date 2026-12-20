@@ -386,6 +386,7 @@ export class Live2DWebGLRenderer {
   prepareFrameKinematics(_, _, _, _, _) {}
   gripTarget
   gripSelf
+  gripTarget2
   applyGlue(_) {}
   getGluePairs(_) {}
   applyGripBindings() {}
@@ -465,6 +466,9 @@ export class TongueFrame {
 // #endregion
 
 // #region Functions
+export function applyGripOffsetInPlace(_, _, _, _, _, _, _, _) {}
+export function applyRigidGripOffsetInPlace(_, _, _) {}
+export function applySimilarityGripFromRestInPlace(_, _, _, _, _, _, _, _, _, _) {}
 export function computeMouthScaleX(_, _, _, _, _) {}
 export function computePoutBlend(_, _, _) {}
 export function computeTailSpineSet(_, _, _, _) {}
@@ -473,7 +477,9 @@ export function createDefaultParams() {}
 export function createDefaultPhysicsConfig(_) {}
 export function createDefaultRenderOptions(_) {}
 export async function createPlayer(_, _) {}
+export function deformPendantRestInPlace(_, _, _, _, _) {}
 export function deriveRigCapabilities(_, _, _, _, _) {}
+export function evalPendantSwingAngle(_, _) {}
 export function extraLabels(_) {}
 export function haveParamsChanged(_, _, _) {}
 export function isRigRole(_) {}
@@ -484,7 +490,9 @@ export function parseRigManifest(_, _, _) {}
 export function refineRender(_, _, _) {}
 export function resolveArmAnchor(_, _, _) {}
 export function resolveCanvasPixelCoords(_, _, _, _, _) {}
+export function resolveEffectiveGripMode(_, _) {}
 export function resolveHeadFinAnchor(_, _, _) {}
+export function resolvePartZAnchors(_, _) {}
 export function resolveRigAssetUrl(_, _) {}
 export function resolveRole(_) {}
 export function rigLayout(_, _) {}
@@ -506,4 +514,5 @@ export var ROLE_NAMES /* const */
 export var TONGUE_OPENS_MOUTH /* const */
 export var TONGUE_STARTS /* const */
 export var VOWEL_PRESETS /* const */
+export var Z_ANCHOR_SEMANTIC_TOKENS /* const */
 // #endregion

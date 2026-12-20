@@ -97,6 +97,7 @@ export const ROLE_INFO = {
   prop_head: info('prop', 'head'),
   prop_hand: info('prop', 'body'),
   prop_float: info('prop', 'body'),
+  pendant: info('prop', 'head'),
 
   // A part that is none of the above: say only whether it belongs to the head or the body.
   fallback_head: info('prop', 'head'),

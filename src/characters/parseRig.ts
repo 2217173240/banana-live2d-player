@@ -1,7 +1,16 @@
 import { meshHash, type PartMesh } from '../engine/partMesh.ts';
 import type { GlueStrength, RigGlue } from '../engine/glue.ts';
 import { DEFAULT_ARM_SWING, type ArmSwingConfig } from '../engine/armFrame.ts';
-import type { ExpressionPreset, Live2DPartMeta, VowelPreset } from '../types/live2d.ts';
+import type {
+  ExpressionPreset,
+  Live2DPartMeta,
+  PartGrip,
+  PartGripMode,
+  PartZAnchor,
+  VowelPreset,
+} from '../types/live2d.ts';
+import { resolveEffectiveGripMode } from '../engine/gripBinding.ts';
+import { resolvePartZAnchors } from '../engine/zAnchor.ts';
 import type {
   CharacterId,
   FaceTurnShape,
@@ -1969,8 +1978,12 @@ function headTurnFingerprint(cfg: HeadTurnConfig | null): string {
 }
 
 /** One part's share of the rig's hash: whatever about it changes what is drawn. */
+const VALID_GRIP_KEYS = new Set(['part', 'at', 'at2', 'part2', 'mode']);
+const VALID_GRIP_MODES = new Set<PartGripMode>(['blend', 'rigid', 'pendulum']);
+const VALID_Z_ANCHOR_KEYS = new Set(['above', 'below']);
+
 function partFingerprint(p: Live2DPartMeta): string {
-  return `${p.id}:${p.group}:${p.zIndex}:${p.bounds.x},${p.bounds.y},${p.bounds.w},${p.bounds.h}:${p.pivot[0].toFixed(1)},${p.pivot[1].toFixed(1)}:${p.meshCols}x${p.meshRows}:${p.src}:${p.clipBy ?? ''}${p.clipInvert ? ':inv' : ''}${p.maskOnly ? ':maskonly' : ''}${p.ledGlow === undefined ? '' : ':led(' + Number(p.ledGlow) + ')'}${p.blend ? `:${p.blend}` : ''}${p.roleAs ? `:as(${p.roleAs})` : ''}${p.grip ? `:${p.grip.part}@${p.grip.at.join(',')}` : ''}${p.angleOpacity ? `:ao(${JSON.stringify(p.angleOpacity)})` : ''}${p.role ? `:r(${p.role})` : ''}${p.side ? `:s(${p.side})` : ''}${p.mesh ? `:m(${p.mesh.hash})` : ''}${p.drape ? `:d(${p.drape.cols}x${p.drape.rows}:${p.drape.amp ?? ''}:${p.drape.weights.reduce((h, w, k) => (h * 31 + Math.round(w * 255) + k) % 1000000007, 7)})` : ''}${p.followBody ? `:fb(${p.followBody})` : ''}${p.headAnchor ? `:ha(${p.headAnchor.kind}@${p.headAnchor.at.join(',')})` : ''}${p.strandGroup !== undefined ? `:sg(${p.strandGroup})` : ''}${p.globeLayer ? `:gl(${p.globeLayer})` : ''}${p.strand ? `:st(${JSON.stringify(p.strand)})` : ''}${p.swing ? `:sw(${JSON.stringify(p.swing)})` : ''}`;
+  return `${p.id}:${p.group}:${p.zIndex}:${p.bounds.x},${p.bounds.y},${p.bounds.w},${p.bounds.h}:${p.pivot[0].toFixed(1)},${p.pivot[1].toFixed(1)}:${p.meshCols}x${p.meshRows}:${p.src}:${p.clipBy ?? ''}${p.clipInvert ? ':inv' : ''}${p.maskOnly ? ':maskonly' : ''}${p.ledGlow === undefined ? '' : ':led(' + Number(p.ledGlow) + ')'}${p.blend ? `:${p.blend}` : ''}${p.roleAs ? `:as(${p.roleAs})` : ''}${p.grip ? `:${p.grip.part}@${p.grip.at.join(',')}${p.grip.mode ? `:${p.grip.mode}` : ''}${p.grip.at2 ? `@2(${p.grip.part2 ?? p.grip.part}@${p.grip.at2.join(',')})` : ''}` : ''}${p.zAnchor ? `:za(${p.zAnchor.above ?? ''}|${p.zAnchor.below ?? ''})` : ''}${p.angleOpacity ? `:ao(${JSON.stringify(p.angleOpacity)})` : ''}${p.role ? `:r(${p.role})` : ''}${p.side ? `:s(${p.side})` : ''}${p.mesh ? `:m(${p.mesh.hash})` : ''}${p.drape ? `:d(${p.drape.cols}x${p.drape.rows}:${p.drape.amp ?? ''}:${p.drape.weights.reduce((h, w, k) => (h * 31 + Math.round(w * 255) + k) % 1000000007, 7)})` : ''}${p.followBody ? `:fb(${p.followBody})` : ''}${p.headAnchor ? `:ha(${p.headAnchor.kind}@${p.headAnchor.at.join(',')})` : ''}${p.strandGroup !== undefined ? `:sg(${p.strandGroup})` : ''}${p.globeLayer ? `:gl(${p.globeLayer})` : ''}${p.strand ? `:st(${JSON.stringify(p.strand)})` : ''}${p.swing ? `:sw(${JSON.stringify(p.swing)})` : ''}`;
 }
 
 /** What the loaded rig offers, for the viewer to show the matching switches: read from its part names and sections. */
@@ -2242,7 +2255,40 @@ export function parseRigManifest(
     if (!VALID_GROUPS.has(groupRaw)) {
       throw new Error(`Invalid part group "${groupRaw}" on "${id}"`);
     }
-    const zIndex = asNumber(entry.zIndex, `parts[${idx}].zIndex`);
+    let zAnchor: PartZAnchor | undefined;
+    if (entry.zAnchor !== undefined) {
+      if (!isRecord(entry.zAnchor)) {
+        throw new Error(`Invalid zAnchor on part "${id}": expected an object`);
+      }
+      for (const key of Object.keys(entry.zAnchor)) {
+        if (!VALID_Z_ANCHOR_KEYS.has(key)) {
+          throw new Error(`Invalid zAnchor on part "${id}": unknown key "${key}"`);
+        }
+      }
+      const above =
+        entry.zAnchor.above !== undefined
+          ? asString(entry.zAnchor.above, `parts[${idx}].zAnchor.above`)
+          : undefined;
+      const below =
+        entry.zAnchor.below !== undefined
+          ? asString(entry.zAnchor.below, `parts[${idx}].zAnchor.below`)
+          : undefined;
+      if (above === undefined && below === undefined) {
+        throw new Error(`Invalid zAnchor on part "${id}": expected "above" and/or "below"`);
+      }
+      if (above === id || below === id) {
+        throw new Error(`Invalid zAnchor on part "${id}": target must be distinct from the part`);
+      }
+      zAnchor = {
+        ...(above !== undefined ? { above } : {}),
+        ...(below !== undefined ? { below } : {}),
+      };
+    }
+
+    const zIndex =
+      entry.zIndex === undefined && zAnchor !== undefined
+        ? Number.NaN
+        : asNumber(entry.zIndex, `parts[${idx}].zIndex`);
     const rawPivot = asPair(entry.pivot, `parts[${idx}].pivot`);
     const meshCols = Math.max(1, Math.round(asNumber(entry.meshCols, `parts[${idx}].meshCols`)));
     const meshRows = Math.max(1, Math.round(asNumber(entry.meshRows, `parts[${idx}].meshRows`)));
@@ -2277,6 +2323,7 @@ export function parseRigManifest(
       nameZh,
       group: groupRaw,
       zIndex,
+      ...(zAnchor !== undefined ? { zAnchor } : {}),
       pivot: pivotPx,
       meshCols,
       meshRows,
@@ -2320,14 +2367,61 @@ export function parseRigManifest(
       if (!isRecord(grip) || !Array.isArray(grip.at) || grip.at.length !== 2) {
         throw new Error(`Invalid grip on part "${id}"`);
       }
+      for (const key of Object.keys(grip)) {
+        if (!VALID_GRIP_KEYS.has(key)) {
+          throw new Error(`Invalid grip on part "${id}": unknown key "${key}"`);
+        }
+      }
       const part = asString(grip.part, `parts[${idx}].grip.part`);
       const at = asPair(grip.at, `parts[${idx}].grip.at`);
-      if (part === id || Math.hypot(at[0] - pivotPx[0], at[1] - pivotPx[1]) < 1e-3) {
+      let mode: PartGripMode | undefined;
+      if (grip.mode !== undefined) {
+        if (typeof grip.mode !== 'string' || !VALID_GRIP_MODES.has(grip.mode as PartGripMode)) {
+          throw new Error(`Invalid grip.mode "${String(grip.mode)}" on part "${id}"`);
+        }
+        mode = grip.mode as PartGripMode;
+      }
+      let at2: [number, number] | undefined;
+      if (grip.at2 !== undefined) {
+        if (!Array.isArray(grip.at2) || grip.at2.length !== 2) {
+          throw new Error(`Invalid grip on part "${id}": at2 must be a [x, y] pair`);
+        }
+        at2 = asPair(grip.at2, `parts[${idx}].grip.at2`);
+        if (Math.hypot(at2[0] - at[0], at2[1] - at[1]) < 1) {
+          throw new Error(`Invalid grip on part "${id}": at2 must be at least 1px from at`);
+        }
+        if (mode !== undefined && mode !== 'rigid') {
+          throw new Error(
+            `Invalid grip on part "${id}": 2-point grip requires mode "rigid" or omitted`
+          );
+        }
+      }
+      let part2: string | undefined;
+      if (grip.part2 !== undefined) {
+        if (at2 === undefined) {
+          throw new Error(`Invalid grip on part "${id}": part2 requires at2`);
+        }
+        part2 = asString(grip.part2, `parts[${idx}].grip.part2`);
+      }
+      const parsedGrip: PartGrip = {
+        part,
+        at,
+        ...(mode !== undefined ? { mode } : {}),
+        ...(at2 !== undefined ? { at2 } : {}),
+        ...(part2 !== undefined ? { part2 } : {}),
+      };
+      const isPendant = entry.role === 'pendant' || id.startsWith('pendant_');
+      const effectiveMode = resolveEffectiveGripMode(parsedGrip, isPendant);
+      if (
+        part === id ||
+        part2 === id ||
+        (effectiveMode === 'blend' && Math.hypot(at[0] - pivotPx[0], at[1] - pivotPx[1]) < 1e-3)
+      ) {
         throw new Error(
           `Invalid grip on part "${id}": target and anchor must be distinct from the part and pivot`
         );
       }
-      meta.grip = { part, at };
+      meta.grip = parsedGrip;
     }
     if (entry.angleOpacity !== undefined)
       meta.angleOpacity = readAngleFade(entry.angleOpacity, `parts[${idx}].angleOpacity`);
@@ -2462,6 +2556,14 @@ export function parseRigManifest(
   // Strand parents may be listed in any order; this refuses unknown ones and loops.
   buildStrands(new Map(parts.flatMap((q) => (q.strand ? [[q.id, q.strand] as const] : []))));
 
+  resolvePartZAnchors(parts);
+  for (const part of parts) {
+    if (!Number.isFinite(part.zIndex)) {
+      throw new Error(
+        `Unresolved zAnchor on part "${part.id}": no matching target and no fallback zIndex`
+      );
+    }
+  }
   parts.sort((a, b) => a.zIndex - b.zIndex);
 
   const bust = resolveRigBust(
