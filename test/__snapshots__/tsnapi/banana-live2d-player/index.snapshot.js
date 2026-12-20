@@ -222,6 +222,14 @@ export class Live2DWebGLRenderer {
   fMouthScaleX
   fMouthScaleY
   fMouthShiftX
+  mouthProfile
+  fTeethHingeV
+  fJawActive
+  fJawDropPx
+  fJawPivotY
+  fJawSpanY
+  fJawCenterX
+  fJawInvWidth
   fTailTravelActive
   fTimeSec
   fBustActive
@@ -485,6 +493,7 @@ export function refineRender(_, _, _) {}
 export function resolveArmAnchor(_, _, _) {}
 export function resolveCanvasPixelCoords(_, _, _, _, _) {}
 export function resolveHeadFinAnchor(_, _, _) {}
+export function resolveMouthProfile(_) {}
 export function resolveRigAssetUrl(_, _) {}
 export function resolveRole(_) {}
 export function rigLayout(_, _) {}
@@ -499,6 +508,7 @@ export var extraMirrorChannels /* const */
 export var followsGaze /* const */
 export var isEyeRole /* const */
 export var isMouthRole /* const */
+export var MOUTH_PROFILE_RANGES /* const */
 export var PARAM_DEFINITIONS /* const */
 export var PART_GROUPS /* const */
 export var Role /* const */
