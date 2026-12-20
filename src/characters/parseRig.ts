@@ -2614,14 +2614,16 @@ export function parseRigManifest(
   });
 
   // Grip targets may come after the source part, so check them after all parts are read.
-  for (const source of parts) {
-    const { grip } = source;
-    if (!grip) continue;
-    const targets = parts.filter((p) => p.id === grip.part);
+  const validateGripTarget = (
+    source: Live2DPartMeta,
+    targetId: string,
+    point: readonly [number, number]
+  ): void => {
+    const targets = parts.filter((p) => p.id === targetId);
     if (targets.length !== 1 || targets[0].grip) {
-      throw new Error(`Invalid grip on "${source.id}": expected one unbound target "${grip.part}"`);
+      throw new Error(`Invalid grip on "${source.id}": expected one unbound target "${targetId}"`);
     }
-    const [gx, gy] = grip.at;
+    const [gx, gy] = point;
     if (gx < 0 || gy < 0 || gx > canvasWidth || gy > canvasHeight) {
       throw new Error(`Invalid grip on "${source.id}": point outside canvas`);
     }
@@ -2630,6 +2632,14 @@ export function parseRigManifest(
       if (gx < x || gy < y || gx > x + w || gy > y + h) {
         throw new Error(`Invalid grip on "${source.id}": point outside "${part.id}" bounds`);
       }
+    }
+  };
+  for (const source of parts) {
+    const { grip } = source;
+    if (!grip) continue;
+    validateGripTarget(source, grip.part, grip.at);
+    if (grip.at2) {
+      validateGripTarget(source, grip.part2 ?? grip.part, grip.at2);
     }
   }
 

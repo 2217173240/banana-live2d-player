@@ -345,4 +345,16 @@ export const DEFAULT_PHYSICS_CHAINS: readonly PhysicsChainSpec[] = [
     intensity: 'cloth',
     outputs: [{ param: 'ParamTailSway', node: 2, clamp: 1.2 }],
   },
+  {
+    id: 'head_pendant',
+    nodes: [node(0.85, 1.0, 4.6, 52, 0.9)],
+    angle: [s('gravityX', 0.72)],
+    move: hairMove(1.15),
+    springs: 'user',
+    stiffness: 1,
+    damping: 1,
+    intensity: 'none',
+    tuning: 'hair',
+    outputs: [{ param: 'ParamHeadPendant', node: 0 }],
+  },
 ];

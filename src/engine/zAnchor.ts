@@ -106,6 +106,47 @@ function findPrevLowerZ(referenceZs: readonly number[], hi: number): number {
   return Number.isFinite(prevZ) ? prevZ : hi - 1;
 }
 
+function findZAnchorCycle<T extends ZAnchorPartLike>(remaining: readonly T[]): string[] {
+  const byId = new Map<string, T>();
+  for (let i = 0; i < remaining.length; i++) {
+    if (!byId.has(remaining[i].id)) byId.set(remaining[i].id, remaining[i]);
+  }
+  const state = new Map<string, number>(); // 1 = visiting, 2 = visited
+  const stack: string[] = [];
+
+  const dfs = (id: string): string[] | null => {
+    state.set(id, 1);
+    stack.push(id);
+    const anchor = byId.get(id)?.zAnchor;
+    const nexts = [anchor?.above, anchor?.below];
+    for (let i = 0; i < nexts.length; i++) {
+      const next = nexts[i];
+      if (next === undefined || !byId.has(next)) continue;
+      const st = state.get(next);
+      if (st === 1) {
+        const start = stack.indexOf(next);
+        return [...stack.slice(start), next];
+      }
+      if (st === undefined) {
+        const found = dfs(next);
+        if (found) return found;
+      }
+    }
+    stack.pop();
+    state.set(id, 2);
+    return null;
+  };
+
+  for (let i = 0; i < remaining.length; i++) {
+    const id = remaining[i].id;
+    if (state.get(id) === undefined) {
+      const found = dfs(id);
+      if (found) return found;
+    }
+  }
+  return remaining.map((p) => p.id);
+}
+
 /**
  * Resolves `zAnchor` on parts in place, assigning deterministic fractional `zIndex` values while
  * leaving all non-`zAnchor` parts (and any parts before `startIndex`) untouched.
@@ -118,15 +159,15 @@ export function resolvePartZAnchors<T extends ZAnchorPartLike>(
   const resolvedById = new Map<string, number>();
   const referenceZs: number[] = [];
   const pending: T[] = [];
-  const pendingIds = new Set<string>();
+  const pendingCount = new Map<string, number>();
 
   for (let i = 0; i < parts.length; i++) {
     const part = parts[i];
     const isTarget = i >= startIndex && part.zAnchor !== undefined;
     if (isTarget) {
       pending.push(part);
-      pendingIds.add(part.id);
-    } else {
+      pendingCount.set(part.id, (pendingCount.get(part.id) ?? 0) + 1);
+    } else if (Number.isFinite(part.zIndex)) {
       const role = resolveRole({
         id: part.id,
         group: part.group ?? 'body',
@@ -154,11 +195,11 @@ export function resolvePartZAnchors<T extends ZAnchorPartLike>(
       const anchor = part.zAnchor!;
       const waitAbove =
         anchor.above !== undefined &&
-        pendingIds.has(anchor.above) &&
+        (pendingCount.get(anchor.above) ?? 0) > 0 &&
         !resolvedById.has(anchor.above);
       const waitBelow =
         anchor.below !== undefined &&
-        pendingIds.has(anchor.below) &&
+        (pendingCount.get(anchor.below) ?? 0) > 0 &&
         !resolvedById.has(anchor.below);
       if (waitAbove || waitBelow) {
         deferred.push(part);
@@ -186,9 +227,13 @@ export function resolvePartZAnchors<T extends ZAnchorPartLike>(
     const groups = new Map<string, Array<{ part: T; lo: number | null; hi: number | null }>>();
     for (let i = 0; i < ready.length; i++) {
       const item = ready[i];
+      pendingCount.set(item.part.id, (pendingCount.get(item.part.id) ?? 1) - 1);
       if (item.lo === null && item.hi === null) {
-        if (!resolvedById.has(item.part.id)) {
-          resolvedById.set(item.part.id, item.part.zIndex);
+        if (Number.isFinite(item.part.zIndex)) {
+          if (!resolvedById.has(item.part.id)) {
+            resolvedById.set(item.part.id, item.part.zIndex);
+          }
+          referenceZs.push(item.part.zIndex);
         }
         continue;
       }
@@ -228,5 +273,10 @@ export function resolvePartZAnchors<T extends ZAnchorPartLike>(
     }
 
     remaining = deferred;
+  }
+
+  if (remaining.length > 0) {
+    const cycle = findZAnchorCycle(remaining);
+    throw new Error(`Circular zAnchor dependency: ${cycle.join(' -> ')}`);
   }
 }
