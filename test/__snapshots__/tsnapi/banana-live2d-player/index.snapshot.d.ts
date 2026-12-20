@@ -43,8 +43,12 @@ export interface CuteRigPlayerOptions {
   onError?: (_: unknown) => void;
   renderer?: PlayerRendererLike;
 }
+export interface Live2DWebGLDisposeOptions {
+  releaseContext?: boolean;
+}
 export interface Live2DWebGLRendererOptions extends LoadRigOptions {
   onContextRestored?: () => void;
+  releaseContextOnInitFailure?: boolean;
 }
 export interface LoadRigOptions {
   resolveAssetUrl?: (_: string, _: Live2DPartMeta) => string;
@@ -566,7 +570,8 @@ export declare class Live2DWebGLRenderer {
     y: number;
   } | null;
   captureSnapshot(): string;
-  dispose(): void;
+  private releaseContext;
+  dispose(_?: Live2DWebGLDisposeOptions): void;
 }
 export declare class ModelMotionPlayer {
   private idle;
