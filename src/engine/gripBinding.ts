@@ -233,7 +233,10 @@ export function applySimilarityGripFromRestInPlace(
   let a = (tx * sx + ty * sy) / s2;
   let b = (ty * sx - tx * sy) / s2;
   const scale = Math.hypot(a, b);
-  if (scale < 0.45 && scale > 1e-6) {
+  if (scale <= 1e-6) {
+    a = 0.45;
+    b = 0;
+  } else if (scale < 0.45) {
     const f = 0.45 / scale;
     a *= f;
     b *= f;

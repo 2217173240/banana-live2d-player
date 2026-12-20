@@ -29,7 +29,8 @@ import {
   smoothstep01,
 } from './skullSurface.ts';
 import { createProgram } from './characterProgram.ts';
-import { evalBezierPath1D, evalCubicWarpDeltaInto } from './bezierWarp.ts';
+import { evalBezierPath1D, evalCubicWarpDeltaInto, softLimit } from './bezierWarp.ts';
+import { physicsParamCenter, physicsParamRange, type PhysicsChainSpec } from './physicsChains.ts';
 import {
   CROWN_DEPTH_X,
   CROWN_DEPTH_Y,
@@ -825,6 +826,44 @@ function sampleVertexBlends(part: LoadedPart): void {
   part.vertexOffset = new Float32Array(n);
 }
 
+function dynamicPendantDriver(manifest: RigManifest, p: ParamValues): number {
+  const explicit = p.ParamHeadPendant ?? 0;
+  if (explicit !== 0) return explicit;
+  const chains = manifest.physics;
+  if (!chains) return 0;
+  let hairSideChain: PhysicsChainSpec | null = null;
+  let hairSideNode = 0;
+  let hairSideClamp: number | undefined;
+  for (let i = 0; i < chains.length; i++) {
+    const c = chains[i];
+    for (let j = 0; j < c.outputs.length; j++) {
+      const o = c.outputs[j];
+      if (o.param === 'ParamHeadPendant') return 0;
+      if (o.param === 'ParamHairSide1' && !hairSideChain) {
+        hairSideChain = c;
+        hairSideNode = o.node;
+        hairSideClamp = o.clamp;
+      }
+    }
+  }
+  const side = p.ParamHairSide1 ?? 0;
+  if (side === 0 || !hairSideChain) return 0;
+  const params = p as unknown as Record<string, number>;
+  let target = 0;
+  for (let i = 0; i < hairSideChain.angle.length; i++) {
+    const t = hairSideChain.angle[i];
+    if (!t.param) continue;
+    const v = params[t.param];
+    const center = t.center ?? physicsParamCenter(t.param);
+    target += ((Number.isFinite(v) ? v - center : 0) / physicsParamRange(t.param)) * t.weight;
+  }
+  const node = hairSideChain.nodes[hairSideNode];
+  const raw = softLimit(target * (node ? node.scale : 1)) * (hairSideChain.mix ?? 1);
+  const staticEq =
+    hairSideClamp !== undefined ? Math.max(-hairSideClamp, Math.min(hairSideClamp, raw)) : raw;
+  return side - staticEq;
+}
+
 export interface LoadRigOptions {
   resolveAssetUrl?: (src: string, part: Live2DPartMeta) => string;
   loadImage?: (url: string) => Promise<HTMLImageElement>;
@@ -1556,7 +1595,9 @@ export class Live2DWebGLRenderer {
               mouthLine: lineMesh,
               softBust: bustMode === BustMode.SOFT && !!manifest.bust,
               collarNeck: collarTop !== undefined && resolved.role === Role.BODY_INNER,
-              grip: !!meta.grip || sorted.some((q) => q.grip?.part === meta.id),
+              grip:
+                !!meta.grip ||
+                sorted.some((q) => q.grip?.part === meta.id || q.grip?.part2 === meta.id),
             })
           : null;
         if (meshReason)
@@ -3745,7 +3786,7 @@ export class Live2DWebGLRenderer {
       this.fJawDropPx = 0;
     }
     this.fTailTravelActive = Math.abs(p.ParamTailSway) > 0.002;
-    this.fPendantSwing = evalPendantSwingAngle(p.ParamHairSide1 ?? 0, 1);
+    this.fPendantSwing = evalPendantSwingAngle(dynamicPendantDriver(manifest, p), 1);
 
     // Bust field (amplitudes in px, scaled by the rig's own amount)
     const bust = manifest.bust;
@@ -4359,6 +4400,22 @@ export class Live2DWebGLRenderer {
 
     const h9Chain = this.fTurnOn ? part.head9AxisDeformerChain : null;
     const h9ChainActive = h9Chain !== null && h9Chain.length > 0;
+
+    const pendantGripMode =
+      role === Role.PENDANT && part.meta.grip
+        ? resolveEffectiveGripMode(part.meta.grip, true)
+        : null;
+    const pendantPlumb =
+      role === Role.PENDANT &&
+      !part.meta.grip?.at2 &&
+      (pendantGripMode === null || pendantGripMode === 'pendulum' || pendantGripMode === 'rigid');
+    let pendantRootDx = 0;
+    let pendantRootDy = 0;
+    if (pendantPlumb) {
+      this.applyHeadTransformInPlace(rootX, rootY, 0.35, 0.35, 0.04);
+      pendantRootDx = this.tmpX - rootX;
+      pendantRootDy = this.tmpY - rootY;
+    }
 
     for (let i = 0; i < base.length; i += 2) {
       const bx0 = restOffset ? base[i] + restOffset[i] : base[i];
@@ -5579,16 +5636,20 @@ export class Live2DWebGLRenderer {
           break;
         }
         case Role.PENDANT: {
-          // Gravity-plumb hanging part: pendulum/2-point grip overrides directly from rest in
-          // applyGripBindings(); un-gripped or blend/rigid-gripped pendants swing around pivot
-          // and follow the head.
-          const gripMode = part.meta.grip ? resolveEffectiveGripMode(part.meta.grip, true) : null;
-          if (!part.meta.grip?.at2 && gripMode !== 'pendulum') {
-            if (this.fPendantSwing !== 0) {
+          // Gravity-plumb hanging part:
+          // - un-gripped / pendulum-gripped: follow head at pivot with zero head roll + dynamic swing
+          // - rigid-gripped (1-point): rigid plumb translation with zero pendulum swing
+          // - blend-gripped / 2-point fallback: follow head transform cleanly without pendulum swing
+          //   so the pivot tracks the grip path instead of tearing from rest space
+          if (pendantPlumb) {
+            if (pendantGripMode !== 'rigid' && this.fPendantSwing !== 0) {
               this.rotate2DInPlace(x, y, rootX, rootY, this.fPendantSwing);
               x = this.tmpX;
               y = this.tmpY;
             }
+            x += pendantRootDx;
+            y += pendantRootDy;
+          } else {
             this.applyHeadTransformInPlace(x, y, 0.35, 0.35, 0.04);
             x = this.tmpX;
             y = this.tmpY;
