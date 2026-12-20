@@ -448,6 +448,44 @@ export interface FaceTurnPlace {
   readonly jaw?: JawPlace;
 }
 
+/** Optional per-rig multiplier for head yaw/pitch/roll range (e.g. Q-chibi proportions). */
+export interface RigHeadRangeConfig {
+  readonly x: number;
+  readonly y: number;
+  readonly z: number;
+}
+
+/**
+ * Optional localized chin/jaw mesh pull driven by `ParamMouthOpenY` across both `face_base`
+ * and `face_extra` (e.g. muzzle/chin layers), keeping vertices above `pivotY` fixed.
+ */
+export interface RigJawMeshConfig {
+  readonly dropPx: number;
+  readonly pivotY: number;
+  readonly width: number;
+  readonly bottomY?: number;
+}
+
+/** Gains on mouth inputs and geometry for the mouth shaping code. Omitted fields keep schema-2 defaults. */
+export interface RigMouthProfile {
+  /** Fraction of mouth_cavity height, from the top, that stays fixed while the mouth opens. Range (0, 1). Default 0.24. */
+  readonly hingeV?: number;
+  /** Scales ParamMouthOpenY, ParamMouthUpperUp, and ParamMouthLowerDown. 0 keeps the cavity hidden. Range [0, 2]. Default 1. */
+  readonly openGain?: number;
+  /** Scales ParamMouthForm (smile and frown). Range [0, 2]. Default 1. */
+  readonly formGain?: number;
+  /** Scales funnel and pucker (O and U rounding). Range [0, 2]. Default 1. */
+  readonly roundGain?: number;
+  /** Scales press and shrug. Range [0, 2]. Default 1. */
+  readonly pressGain?: number;
+  /** Scales ParamMouthX. Range [0, 2]. Default 1. */
+  readonly shiftGain?: number;
+  /** Multiplies each fixed pixel offset in mouth shaping, such as the 4.2 px corner lift. Range (0, 4]. Default 1. */
+  readonly pxScale?: number;
+  /** Scales the fixed chin pull used when jawMesh is absent. 0 disables it, as for a visor. Range [0, 2]. Default 1. */
+  readonly fallbackJawGain?: number;
+}
+
 /** Normalized schema-2 RigManifest with guaranteed pixel-space anchors and part pivots. */
 export interface ParsedRigManifest {
   readonly faceTurn?: {
@@ -463,6 +501,9 @@ export interface ParsedRigManifest {
      */
     readonly fairOutline?: number;
   };
+  readonly headRange?: RigHeadRangeConfig;
+  readonly jawMesh?: RigJawMeshConfig;
+  readonly mouth?: RigMouthProfile;
   readonly schema: 2;
   readonly packId: CharacterId;
   readonly contentHash: string;

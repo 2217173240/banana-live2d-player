@@ -10,6 +10,7 @@
 import { evalBezierPath1D } from './bezierWarp.ts';
 
 const unit = (v: number): number => (Number.isFinite(v) ? (v <= 0 ? 0 : v >= 1 ? 1 : v) : 0);
+const clamp02 = (v: number): number => (Number.isFinite(v) ? (v <= 0 ? 0 : v >= 2 ? 2 : v) : 0);
 
 /**
  * Blend weight (0..1) for switching from the open mouth cavity to a dedicated `mouth_pout` layer
@@ -70,13 +71,13 @@ export class MouthDetail {
     mouthUpperUp: number,
     mouthLowerDown: number
   ): this {
-    const open = unit(mouthOpen);
-    const funnel = unit(mouthFunnel);
-    const pucker = unit(mouthPucker);
-    const press = (this.press = unit(mouthPress));
-    const shrug = (this.shrug = unit(mouthShrug));
-    const upperUp = (this.upperUp = unit(mouthUpperUp));
-    const lowerDown = (this.lowerDown = unit(mouthLowerDown));
+    const open = clamp02(mouthOpen);
+    const funnel = clamp02(mouthFunnel);
+    const pucker = clamp02(mouthPucker);
+    const press = (this.press = clamp02(mouthPress));
+    const shrug = (this.shrug = clamp02(mouthShrug));
+    const upperUp = (this.upperUp = clamp02(mouthUpperUp));
+    const lowerDown = (this.lowerDown = clamp02(mouthLowerDown));
 
     this.cavityAlpha = 1 - press * 0.35;
 
