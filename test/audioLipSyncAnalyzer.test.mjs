@@ -5,7 +5,11 @@ import {
   applyAudioLipSyncToParams,
   createAudioLipSyncFrame,
 } from '../src/engine/audioLipSync.ts';
-import { createDefaultParams } from '../src/types/live2d.ts';
+import {
+  createDefaultParams,
+  DEFAULT_FACE_TRACKING_CONFIG,
+  mergeTrackingConfig,
+} from '../src/types/live2d.ts';
 
 function createFakeStream() {
   const listeners = new Map();
@@ -336,4 +340,120 @@ test('AudioLipSyncAnalyzer lipSpeed caps open/close velocity consistently across
   assert.equal(working.ParamMouthOpenY, 0.6);
   assert.equal(working.ParamMouthFunnel, 0.2);
   assert.equal(working.ParamMouthPucker, 0.1);
+});
+
+test('FaceTrackingConfig.micLipSpeed defaults to 0.75 and clamps to [0.3, 1.5]', () => {
+  assert.equal(DEFAULT_FACE_TRACKING_CONFIG.micLipSpeed, 0.75);
+  assert.equal(
+    mergeTrackingConfig(DEFAULT_FACE_TRACKING_CONFIG, { micLipSpeed: 0.1 }).micLipSpeed,
+    0.3
+  );
+  assert.equal(
+    mergeTrackingConfig(DEFAULT_FACE_TRACKING_CONFIG, { micLipSpeed: 4.0 }).micLipSpeed,
+    1.5
+  );
+  assert.equal(
+    mergeTrackingConfig(DEFAULT_FACE_TRACKING_CONFIG, { micLipSpeed: NaN }).micLipSpeed,
+    0.75
+  );
+  assert.equal(
+    mergeTrackingConfig(DEFAULT_FACE_TRACKING_CONFIG, { micLipSpeed: 0.45 }).micLipSpeed,
+    0.45
+  );
+});
+
+test('AudioLipSyncAnalyzer bridges 45ms plosive valleys and caps velocity on a 5.5s synthetic multi-syllable utterance', async () => {
+  // Purely mathematical 5.5s synthetic utterance (no recorded audio):
+  // [0.00..0.45] ambient DC+hiss -> [0.45..2.05] 4 vowel syllables w/ 45ms plosive dips
+  // -> [2.05..2.17] voiceless /s/ -> [2.17..2.60] breath pause
+  // -> [2.60..4.50] rapid 6.5 syl/s phrase -> [4.50..5.50] trailing silence
+  function synthEnvelopeAt(tSec) {
+    if (tSec < 0.45 || tSec >= 4.5) return 0.003;
+    if (tSec >= 2.05 && tSec < 2.17) return 0.07; // voiceless sibilant
+    if (tSec >= 2.17 && tSec < 2.6) return 0.003; // mid-phrase breath
+    if (tSec < 2.05) {
+      const local = (tSec - 0.45) % 0.4;
+      return local < 0.355 ? 0.36 * Math.sin((local / 0.355) * Math.PI) : 0.01;
+    }
+    const local = (tSec - 2.6) % 0.155;
+    return local < 0.11 ? 0.42 * Math.sin((local / 0.11) * Math.PI) : 0.01;
+  }
+
+  async function runSyntheticSpeech(fps, lipSpeed) {
+    let tSec = 0;
+    const { MockAudioContext } = createMockAudioContextHarness({
+      initialState: 'running',
+      fillSamples(buf) {
+        const amp = synthEnvelopeAt(tSec);
+        const f0 = 148 + 18 * Math.sin(tSec * 2.3);
+        for (let i = 0; i < buf.length; i++) {
+          const st = tSec + i / 48000;
+          const wave =
+            0.03 + // slight USB mic DC bias
+            amp *
+              (0.65 * Math.sin(2 * Math.PI * f0 * st) + 0.35 * Math.sin(2 * Math.PI * f0 * 2 * st));
+          buf[i] = Math.max(0, Math.min(255, Math.round(128 + wave * 128)));
+        }
+      },
+    });
+    const analyzer = new AudioLipSyncAnalyzer({
+      audioContextCtor: MockAudioContext,
+      getUserMedia: async () => createFakeStream().stream,
+    });
+    await analyzer.start();
+    const dt = 1 / fps;
+    const total = Math.round(5.5 * fps);
+    const trace = [];
+    for (let k = 0; k < total; k++) {
+      tSec = k * dt;
+      trace.push(
+        analyzer.getMouthOpen({ dtSec: dt, smoothing: 0.35, sensitivity: 1.15, lipSpeed })
+      );
+    }
+    analyzer.stop();
+    let tv = 0;
+    let maxVel = 0;
+    for (let i = 1; i < trace.length; i++) {
+      const d = Math.abs(trace[i] - trace[i - 1]);
+      tv += d;
+      maxVel = Math.max(maxVel, d / dt);
+    }
+    const plosiveValleyIdx = Math.round(0.83 * fps); // middle of 45ms plosive dip
+    const breathEndIdx = Math.round(2.58 * fps);
+    const trailEndIdx = Math.round(5.45 * fps);
+    return {
+      tv,
+      maxVel,
+      peak: Math.max(...trace),
+      plosiveValley: trace[plosiveValleyIdx],
+      breathEnd: trace[breathEndIdx],
+      trailEnd: trace[trailEndIdx],
+    };
+  }
+
+  const fast60 = await runSyntheticSpeech(60, 1.0);
+  const def60 = await runSyntheticSpeech(60, 0.75);
+  const def144 = await runSyntheticSpeech(144, 0.75);
+  const slow60 = await runSyntheticSpeech(60, 0.35);
+
+  assert.ok(def60.peak > 0.45, `natural peak expected, got ${def60.peak}`);
+  assert.ok(
+    def60.plosiveValley > 0.08,
+    `45ms plosive valley should bridge smoothly, got ${def60.plosiveValley}`
+  );
+  assert.ok(
+    def60.breathEnd < 0.05,
+    `mid-phrase breath should close cleanly, got ${def60.breathEnd}`
+  );
+  assert.equal(
+    def60.trailEnd,
+    0,
+    `trailing silence should settle to exact 0, got ${def60.trailEnd}`
+  );
+  assert.ok(slow60.maxVel < fast60.maxVel * 0.55, `slow lipSpeed should cap velocity`);
+  assert.ok(slow60.tv < fast60.tv * 0.55, `slow lipSpeed should reduce jitter`);
+  assert.ok(
+    Math.abs(def60.tv - def144.tv) < 0.25,
+    `60Hz (${def60.tv.toFixed(2)}) and 144Hz (${def144.tv.toFixed(2)}) should match`
+  );
 });
