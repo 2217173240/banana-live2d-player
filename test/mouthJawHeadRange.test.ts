@@ -109,5 +109,10 @@ describe('declarative mouth, jawMesh, and headRange', () => {
     const d2 = new MouthDetail().set(1.5, 0, 0, 0, 0, 0, 0);
     expect(d1.heightScale).toBeCloseTo(1.16, 6);
     expect(d2.heightScale).toBeGreaterThan(d1.heightScale);
+
+    // [0, 1] edge case stays bit-identical (0.24 - 0.16 = 0.08 > 0.05)
+    expect(new MouthDetail().set(0, 0, 1, 0, 0, 0, 0).heightScale).toBeCloseTo(0.08, 6);
+    // Max 2x pucker + press gain stays strictly positive so the mouth cavity never inverts
+    expect(new MouthDetail().set(0, 0, 2, 2, 0, 0, 0).heightScale).toBeGreaterThan(0);
   });
 });

@@ -89,7 +89,7 @@ export class MouthDetail {
         : Math.max(0.08, Math.min(1, plainTeeth + upperUp * 0.45) * (1 - press * 0.55));
 
     // Height: parting lips add to it; pressing multiplies it down, which cannot reach zero.
-    const plainHeight = 0.24 + open * 0.92 + funnel * 0.24 - pucker * 0.16;
+    const plainHeight = Math.max(0.05, 0.24 + open * 0.92 + funnel * 0.24 - pucker * 0.16);
     this.heightScale =
       press === 0 && upperUp === 0 && lowerDown === 0
         ? plainHeight

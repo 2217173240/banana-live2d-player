@@ -448,7 +448,10 @@ export interface FaceTurnPlace {
   readonly jaw?: JawPlace;
 }
 
-/** Optional per-rig multiplier for head yaw/pitch/roll range (e.g. Q-chibi proportions). */
+/**
+ * Optional per-rig multiplier for procedural head parallax/roll (`fAx`, `fAy`, `fAzRad`), e.g. for
+ * Q-chibi proportions. Does not rescale `head9Axis` keyform evaluation.
+ */
 export interface RigHeadRangeConfig {
   readonly x: number;
   readonly y: number;
