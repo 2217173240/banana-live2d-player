@@ -85,7 +85,9 @@ out vec4 outColor;
 
 void main() {
   if (u_mode == 1) {
-    outColor = vec4(0.32, 0.78, 1.0, 0.44);
+    if (texture(u_tex, v_uv).a < 0.08) discard;
+    float a = u_opacity;
+    outColor = vec4(u_shadowCol * a, a);
     return;
   }
   if (u_mode == 10) {

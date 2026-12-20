@@ -383,6 +383,8 @@ export interface TrackingTelemetry {
 
 export interface RenderOptions {
   showMeshWireframe: boolean;
+  /** Optional RGB [0..1] override for the mesh wireframe overlay. */
+  wireframeColor?: readonly [number, number, number] | null;
   showPivots: boolean;
   showBounds: boolean;
   /** The viewer's switch for the rig's head deformers: on unless set to false. A rig without deformers ignores it. */
