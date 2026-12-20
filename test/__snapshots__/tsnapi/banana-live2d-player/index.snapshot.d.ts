@@ -67,6 +67,12 @@ export interface ModelMotion {
     params: Readonly<Record<string, number>>;
   }[];
 }
+export interface MouthProfileRange {
+  readonly min: number;
+  readonly max: number;
+  readonly minExclusive: boolean;
+  readonly maxExclusive: boolean;
+}
 export interface PlayerRendererLike {
   loadRig(_: ParsedRigManifest, _?: CharacterRenderConfig, _?: AbortSignal, _?: LoadRigOptions): Promise<void>;
   updatePartState(_: Record<string, {
@@ -83,6 +89,16 @@ export interface PlayerViewOptions {
   zoom?: number;
   panX?: number;
   panY?: number;
+}
+export interface ResolvedMouthProfile {
+  readonly hingeV: number;
+  readonly openGain: number;
+  readonly formGain: number;
+  readonly roundGain: number;
+  readonly pressGain: number;
+  readonly shiftGain: number;
+  readonly pxScale: number;
+  readonly fallbackJawGain: number;
 }
 export interface TailSpineMetrics {
   rootX: number;
@@ -348,7 +364,16 @@ export declare class Live2DWebGLRenderer {
   private fMouthScaleX;
   private fMouthScaleY;
   private fMouthShiftX;
+  private mouthProfile;
+  private fTeethHingeV;
+  private fJawActive;
+  private fJawDropPx;
+  private fJawPivotY;
+  private fJawSpanY;
+  private fJawCenterX;
+  private fJawInvWidth;
   private fTailTravelActive;
+  private fPendantSwing;
   private fTimeSec;
   private fBustActive;
   private fBustDX;
@@ -651,6 +676,7 @@ export declare function resolveCanvasPixelCoords(_: number, _: number, _: Canvas
 } | null;
 export declare function resolveEffectiveGripMode(_: Readonly<PartGrip>, _: boolean): PartGripMode;
 export declare function resolveHeadFinAnchor<T extends AnchorPartLike>(_: readonly T[], _: ReadonlyMap<string, T>, _: 'L' | 'R'): T | undefined;
+export declare function resolveMouthProfile(_: RigMouthProfile | undefined): ResolvedMouthProfile;
 export declare function resolvePartZAnchors<T extends ZAnchorPartLike>(_: readonly T[], _?: number): void;
 export declare function resolveRigAssetUrl(_: string, _: string): string;
 export declare function resolveRole(_: RoleDeclaration & {
@@ -677,6 +703,7 @@ export declare const extraMirrorChannels: readonly ["ParamHeadRibbon1", "ParamHe
 export declare const followsGaze: (role: RigRole) => boolean;
 export declare const isEyeRole: (role: RigRole) => boolean;
 export declare const isMouthRole: (role: RigRole) => boolean;
+export declare const MOUTH_PROFILE_RANGES: Readonly<Record<keyof ResolvedMouthProfile, MouthProfileRange>>;
 export declare const Role: { readonly [K in RigRole as Uppercase<K>]: K; };
 export declare const ROLE_NAMES: readonly RigRole[];
 export declare const TONGUE_OPENS_MOUTH: number;
@@ -755,7 +782,10 @@ export { PitchTriple }
 export { RenderOptions }
 export { RigBustConfig }
 export { RigCapabilities }
+export { RigHeadRangeConfig }
+export { RigJawMeshConfig }
 export { ParsedRigManifest as RigManifest }
+export { RigMouthProfile }
 export { SceneLight }
 export { SkirtDrape }
 export { StrandSpec }

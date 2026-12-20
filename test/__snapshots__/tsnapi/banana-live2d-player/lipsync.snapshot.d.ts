@@ -15,11 +15,35 @@ export interface AudioLipAnalysis {
   voiced: Uint8Array;
   islands: SpeechIsland[];
 }
+export interface AudioLipSyncAnalyzerOptions {
+  audioContextCtor?: typeof AudioContext;
+  getUserMedia?: (_: MediaStreamConstraints) => Promise<MediaStream>;
+  audioResumeTimeoutMs?: number;
+  resumeRetryCooldownMs?: number;
+}
+export interface AudioLipSyncFrame {
+  open: number;
+  form: number;
+  funnel: number;
+  pucker: number;
+  activity: number;
+}
+export interface AudioLipSyncSampleOptions {
+  dtSec?: number;
+  smoothing?: number;
+  sensitivity?: number;
+  lipSpeed?: number;
+}
 export interface LiveFormantCues {
   sibilance: number;
   formBias: number;
   roundBias: number;
   confidence: number;
+}
+export interface LiveFormantTracker {
+  spreadMeanDb: number;
+  roundMeanDb: number;
+  voicedSec: number;
 }
 export interface SpeechIsland {
   startMs: number;
@@ -31,24 +55,69 @@ export interface SpeechIsland {
 // #region Classes
 export declare class AudioLipSyncAnalyzer {
   private ctx;
+  private sourceNode;
   private analyser;
   private stream;
   private data;
+  private freqDb;
+  private freqMag;
+  private readonly formantScratch;
+  private formantTracker;
+  private readonly frameScratch;
+  private envVol;
   private smoothVol;
+  private smoothForm;
+  private smoothFunnel;
+  private smoothPucker;
+  private holdTimer;
+  private noiseFloor;
+  private noiseWindowSec;
+  private noiseWindowMin;
+  private prevNoiseWindowMin;
   private sessionSeq;
+  private resumeToken;
+  private resumeInFlight;
+  private lastResumeAttemptMs;
+  private cancelResumeWait;
+  private removeGestureUnlock;
+  private readonly audioContextCtor?;
+  private readonly getUserMediaImpl?;
+  private readonly audioResumeTimeoutMs;
+  private readonly resumeRetryCooldownMs;
+  constructor(_?: AudioLipSyncAnalyzerOptions);
+  private resolveAudioContextCtor;
+  private triggerContextResume;
+  private detachGestureUnlock;
+  private attachGestureUnlock;
+  private waitForResume;
   start(_?: () => void): Promise<void>;
   isRunning(): boolean;
   stop(): void;
-  getMouthOpen(): number;
+  getMouthOpen(_?: AudioLipSyncSampleOptions): number;
+  getMouthStateInto(_: AudioLipSyncFrame, _?: AudioLipSyncSampleOptions): AudioLipSyncFrame;
 }
 // #endregion
 
 // #region Functions
 export declare function alignTimelineToAudio(_: VisemeTimeline, _: AudioLipAnalysis): VisemeTimeline;
+export declare function analyserSmoothingTauSec(_: number): number;
 export declare function analyzeAudioBuffer(_: AudioBuffer, _?: number): AudioLipAnalysis;
-export declare function extractLiveFormantCues(_: Float32Array, _: number): LiveFormantCues;
+export declare function applyAudioLipSyncToParams(_: ParamValues, _: AudioLipSyncFrame): void;
+export declare function createAudioLipSyncFrame(): AudioLipSyncFrame;
+export declare function createLiveFormantCues(): LiveFormantCues;
+export declare function createLiveFormantTracker(): LiveFormantTracker;
+export declare function extractLiveFormantCues(_: Float32Array, _: number, _?: LiveFormantTracker): LiveFormantCues;
+export declare function extractLiveFormantCuesInto(_: LiveFormantCues, _: Float32Array, _: number, _: LiveFormantTracker, _: number): LiveFormantCues;
 export declare function hasAudibleEnergy(_: AudioLipAnalysis, _?: number): boolean;
 export declare function sampleAudioFrame(_: AudioLipAnalysis, _: number): AudioFrameSample;
+export declare function smoothSpectrumDbInPlace(_: Float32Array, _: Float32Array, _: number, _: number): void;
+export declare function spectrumBinsThroughHz(_: number, _: number, _: number): number;
+// #endregion
+
+// #region Variables
+export declare const AUDIO_LIPSYNC_RESUME_RETRY_COOLDOWN_MS: number;
+export declare const AUDIO_LIPSYNC_RESUME_TIMEOUT_MS: number;
+export declare const LIVE_FORMANT_MAX_HZ: 8200;
 // #endregion
 
 // #region Other

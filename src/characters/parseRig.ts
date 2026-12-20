@@ -20,9 +20,14 @@ import type {
   ParsedRigManifest,
   RigBustConfig,
   RigCapabilities,
+  RigHeadRangeConfig,
+  RigJawMeshConfig,
+  RigMouthProfile,
 } from './types.ts';
+import { MOUTH_PROFILE_RANGES } from '../engine/mouthProfile.ts';
 import {
   ROLE_NAMES,
+  Role,
   authoredOpacity,
   headDeformerMayCarry,
   isRigRole,
@@ -217,6 +222,32 @@ const FACE_TURN_SHAPE_LIMITS: Readonly<Record<keyof FaceTurnShape, readonly [num
   eyeArch: [0, 0.2],
   eyeLidDown: [0, 0.4],
 };
+
+/** Reads rig.json `mouth` profile gains and validates every field's range. */
+function parseMouthProfile(raw: unknown): RigMouthProfile {
+  if (!isRecord(raw)) throw new Error('Invalid "mouth" in rig.json: expected an object');
+  const out: Record<string, number> = {};
+  for (const [key, value] of Object.entries(raw)) {
+    if (!Object.hasOwn(MOUTH_PROFILE_RANGES, key)) {
+      throw new Error(`Unknown key "${key}" in "mouth"`);
+    }
+    const r = MOUTH_PROFILE_RANGES[key as keyof typeof MOUTH_PROFILE_RANGES];
+    const v = asNumber(value, `mouth.${key}`);
+    if ((r.minExclusive ? v <= r.min : v < r.min) || (r.maxExclusive ? v >= r.max : v > r.max)) {
+      throw new Error(
+        `Invalid "mouth.${key}" in rig.json: expected a number in ${r.minExclusive ? '(' : '['}${r.min}, ${r.max}${r.maxExclusive ? ')' : ']'}`
+      );
+    }
+    out[key] = v;
+  }
+  return out;
+}
+
+function fingerprintMouthProfile(mouth: RigMouthProfile): string {
+  return (Object.keys(MOUTH_PROFILE_RANGES) as (keyof RigMouthProfile)[])
+    .map((k) => mouth[k] ?? '')
+    .join(',');
+}
 
 /** Reads faceTurn.shape, keeping only known numeric fields inside their limits. */
 function parseFaceTurnShape(raw: unknown): FaceTurnShape | undefined {
@@ -2211,6 +2242,44 @@ export function parseRigManifest(
         }
       : undefined;
 
+  let headRange: RigHeadRangeConfig | undefined;
+  if (raw.headRange !== undefined) {
+    if (!isRecord(raw.headRange)) throw new Error('Invalid headRange in rig.json');
+    const rx = raw.headRange.x === undefined ? 1 : asNumber(raw.headRange.x, 'headRange.x');
+    const ry = raw.headRange.y === undefined ? 1 : asNumber(raw.headRange.y, 'headRange.y');
+    const rz = raw.headRange.z === undefined ? 1 : asNumber(raw.headRange.z, 'headRange.z');
+    if (rx <= 0.1 || rx > 1.5 || ry <= 0.1 || ry > 1.5 || rz <= 0.1 || rz > 1.5) {
+      throw new Error('Invalid headRange scale values in rig.json (expected 0.1..1.5)');
+    }
+    headRange = { x: rx, y: ry, z: rz };
+  }
+
+  let jawMesh: RigJawMeshConfig | undefined;
+  if (raw.jawMesh !== undefined) {
+    if (!isRecord(raw.jawMesh)) throw new Error('Invalid jawMesh in rig.json');
+    const dropPx = asNumber(raw.jawMesh.dropPx, 'jawMesh.dropPx');
+    const pivotY = asNumber(raw.jawMesh.pivotY, 'jawMesh.pivotY');
+    const width = asNumber(raw.jawMesh.width, 'jawMesh.width');
+    const bottomY =
+      raw.jawMesh.bottomY === undefined
+        ? undefined
+        : asNumber(raw.jawMesh.bottomY, 'jawMesh.bottomY');
+    if (
+      dropPx < 0 ||
+      dropPx > 80 ||
+      pivotY < 0 ||
+      pivotY > canvasHeight ||
+      width < 20 ||
+      width > canvasWidth ||
+      (bottomY !== undefined && (bottomY <= pivotY || bottomY > canvasHeight))
+    ) {
+      throw new Error('Invalid jawMesh bounds in rig.json');
+    }
+    jawMesh = { dropPx, pivotY, width, ...(bottomY !== undefined ? { bottomY } : {}) };
+  }
+
+  const mouth = raw.mouth === undefined ? undefined : parseMouthProfile(raw.mouth);
+
   const rawHead = asPair(raw.headPivot, 'headPivot');
   const headPivot: [number, number] =
     schema === 2 ? rawHead : toCanvasPixels(rawHead, canvasWidth, canvasHeight);
@@ -2278,6 +2347,9 @@ export function parseRigManifest(
       }
       if (above === id || below === id) {
         throw new Error(`Invalid zAnchor on part "${id}": target must be distinct from the part`);
+      }
+      if (above !== undefined && above === below) {
+        throw new Error(`Invalid zAnchor on part "${id}": "above" and "below" must be distinct`);
       }
       zAnchor = {
         ...(above !== undefined ? { above } : {}),
@@ -2410,7 +2482,15 @@ export function parseRigManifest(
         ...(at2 !== undefined ? { at2 } : {}),
         ...(part2 !== undefined ? { part2 } : {}),
       };
-      const isPendant = entry.role === 'pendant' || id.startsWith('pendant_');
+      const isPendant =
+        resolveRole({
+          id,
+          group: groupRaw,
+          role: isRigRole(entry.role) ? entry.role : undefined,
+          side:
+            entry.side === 'L' || entry.side === 'R' || entry.side === 'C' ? entry.side : undefined,
+          roleAs: meta.roleAs,
+        }).role === Role.PENDANT;
       const effectiveMode = resolveEffectiveGripMode(parsedGrip, isPendant);
       if (
         part === id ||
@@ -2632,6 +2712,9 @@ export function parseRigManifest(
     `${canvasWidth}x${canvasHeight}`,
     headPivot.join(','),
     ...(faceTurn ? [JSON.stringify(faceTurn)] : []),
+    ...(headRange ? [JSON.stringify(headRange)] : []),
+    ...(jawMesh ? [JSON.stringify(jawMesh)] : []),
+    ...(mouth ? [`:mp(${fingerprintMouthProfile(mouth)})`] : []),
     neckPivot.join(','),
     bust
       ? `${bust.left.join(',')}|${bust.right.join(',')}|${bust.radius.join(',')}|${bust.amount}`
@@ -2664,6 +2747,9 @@ export function parseRigManifest(
     canvasHeight,
     headPivot,
     faceTurn,
+    ...(headRange ? { headRange } : {}),
+    ...(jawMesh ? { jawMesh } : {}),
+    ...(mouth ? { mouth } : {}),
     neckPivot,
     eyeLCenter,
     eyeRCenter,

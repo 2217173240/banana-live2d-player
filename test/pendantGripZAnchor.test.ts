@@ -8,7 +8,7 @@ import {
   resolveEffectiveGripMode,
 } from '../src/engine/gripBinding.ts';
 import { resolvePartZAnchors } from '../src/engine/zAnchor.ts';
-import { isRigRole, Role } from '../src/engine/rigRoles.ts';
+import { isRigRole, resolveRole, Role } from '../src/engine/rigRoles.ts';
 import type { CharacterId } from '../src/types/live2d.ts';
 
 const PACK_ID = 'test' as CharacterId;
@@ -144,5 +144,60 @@ describe('pendant role, orthogonal grip modes, and zAnchor', () => {
     ];
     resolvePartZAnchors(parts);
     expect(parts[2].zIndex).toBeCloseTo(15, 6);
+  });
+
+  it('resolves pendant_* IDs via resolveRole, validates contradictory zAnchor, and composes orthogonal pendulum grip', () => {
+    expect(resolveRole({ id: 'pendant_ear_L', group: 'accessory' }).role).toBe(Role.PENDANT);
+
+    const namedPendant = parseRigManifest(
+      makeBaseRig([
+        {
+          id: 'pendant_charm_R',
+          label: 'Charm R',
+          group: 'accessory',
+          src: './parts/pendant_charm_R.png',
+          zAnchor: { above: 'face_base', below: 'hair_bangs' },
+          opacity: 1,
+          visible: true,
+          meshCols: 4,
+          meshRows: 4,
+          bounds: { x: 560, y: 420, w: 60, h: 80 },
+          pivot: [590, 430],
+          grip: { part: 'face_base', at: [590, 430] },
+        },
+      ]),
+      PACK_ID
+    );
+    expect(namedPendant.parts.some((p) => p.id === 'pendant_charm_R')).toBe(true);
+
+    expect(() =>
+      parseRigManifest(
+        makeBaseRig([
+          {
+            id: 'acc_bad_z',
+            label: 'Bad Z',
+            group: 'accessory',
+            src: './parts/acc_bad_z.png',
+            zAnchor: { above: 'face_base', below: 'face_base' },
+            opacity: 1,
+            visible: true,
+            meshCols: 2,
+            meshRows: 2,
+            bounds: { x: 400, y: 400, w: 40, h: 40 },
+            pivot: [420, 420],
+          },
+        ]),
+        PACK_ID
+      )
+    ).toThrow(/must be distinct/);
+
+    // Orthogonal pendulum grip: rest-space swing around (gx, gy) + rigid offset onto target (tx, ty)
+    const rest = new Float32Array([100, 100, 100, 160]);
+    const live = new Float32Array(rest.length);
+    deformPendantRestInPlace(rest, live, 100, 100, 0.25);
+    applyRigidGripOffsetInPlace(live, 125 - 100, 110 - 100);
+    expect(live[0]).toBeCloseTo(125, 5);
+    expect(live[1]).toBeCloseTo(110, 5);
+    expect(Math.hypot(live[2] - live[0], live[3] - live[1])).toBeCloseTo(60, 4);
   });
 });

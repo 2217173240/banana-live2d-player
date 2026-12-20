@@ -53,6 +53,12 @@ export {
   type ZAnchorSemanticToken,
 } from '../engine/zAnchor.ts';
 export { computeMouthScaleX, computePoutBlend, MouthDetail } from '../engine/fineMouth.ts';
+export {
+  MOUTH_PROFILE_RANGES,
+  resolveMouthProfile,
+  type MouthProfileRange,
+  type ResolvedMouthProfile,
+} from '../engine/mouthProfile.ts';
 export { TongueFrame, TONGUE_OPENS_MOUTH, TONGUE_STARTS } from '../engine/tongue.ts';
 export {
   computeTailSpineSet,
@@ -109,6 +115,9 @@ export type {
   JawPlace,
   PitchTriple,
   RigBustConfig,
+  RigHeadRangeConfig,
+  RigJawMeshConfig,
+  RigMouthProfile,
   SceneLight,
   SkirtDrape,
 } from '../characters/types.ts';

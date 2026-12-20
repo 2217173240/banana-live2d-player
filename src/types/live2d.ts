@@ -311,6 +311,8 @@ export interface FaceTrackingConfig {
   headSensitivity: number;
   eyeSensitivity: number;
   mouthSensitivity: number;
+  /** Microphone audio lip-sync transition speed multiplier [0.3..1.5] (default 0.75). */
+  micLipSpeed: number;
   showLandmarks: boolean;
   audioLipSync: boolean;
   /** Optional FPS cap when webcam tracking is active (`0` = unlimited). */
@@ -326,6 +328,7 @@ export const DEFAULT_FACE_TRACKING_CONFIG = Object.freeze<FaceTrackingConfig>({
   headSensitivity: 1.15,
   eyeSensitivity: 1.15,
   mouthSensitivity: 1.15,
+  micLipSpeed: 0.75,
   showLandmarks: true,
   audioLipSync: false,
   webcamFpsLimit: 0,
@@ -335,7 +338,7 @@ const TRACKING_MODES: readonly TrackingMode[] = ['cursor', 'demo', 'webcam', 'ma
 
 /** What kind of value each tracking setting takes. */
 const TRACKING_SETTING_KINDS: {
-  readonly [K in keyof FaceTrackingConfig]: 'mode' | 'switch' | 'amount' | 'fpsLimit';
+  readonly [K in keyof FaceTrackingConfig]: 'mode' | 'switch' | 'amount' | 'lipSpeed' | 'fpsLimit';
 } = {
   mode: 'mode',
   mirror: 'switch',
@@ -344,6 +347,7 @@ const TRACKING_SETTING_KINDS: {
   headSensitivity: 'amount',
   eyeSensitivity: 'amount',
   mouthSensitivity: 'amount',
+  micLipSpeed: 'lipSpeed',
   showLandmarks: 'switch',
   audioLipSync: 'switch',
   webcamFpsLimit: 'fpsLimit',
@@ -364,6 +368,12 @@ export function mergeTrackingConfig(
   const settings = merged as unknown as Record<string, unknown>;
   for (const [name, kind] of Object.entries(TRACKING_SETTING_KINDS)) {
     const value = incoming[name];
+    if (kind === 'lipSpeed') {
+      if (typeof value === 'number' && Number.isFinite(value)) {
+        settings[name] = Math.max(0.3, Math.min(1.5, value));
+      }
+      continue;
+    }
     const usable =
       kind === 'switch'
         ? typeof value === 'boolean'
@@ -398,6 +408,8 @@ export interface TrackingTelemetry {
 
 export interface RenderOptions {
   showMeshWireframe: boolean;
+  /** Optional RGB [0..1] override for the mesh wireframe overlay. */
+  wireframeColor?: readonly [number, number, number] | null;
   showPivots: boolean;
   showBounds: boolean;
   /** The viewer's switch for the rig's head deformers: on unless set to false. A rig without deformers ignores it. */
