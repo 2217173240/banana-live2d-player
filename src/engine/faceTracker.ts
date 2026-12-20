@@ -95,6 +95,14 @@ function applyDeadzone(delta: number, dz: number): number {
   return Math.sign(delta) * (abs - dz);
 }
 
+function isValidPoseMatrix(matrix: Float32Array | number[] | undefined): boolean {
+  if (!matrix || matrix.length < 16) return false;
+  for (let i = 0; i < matrix.length; i++) {
+    if (!Number.isFinite(matrix[i])) return false;
+  }
+  return true;
+}
+
 /**
  * Extracts column-4 camera-space translation (cm, OpenGL +X image-right, +Y image-up, +Z toward camera)
  * from MediaPipe's 4x4 column-major facial transformation matrix.
@@ -248,10 +256,19 @@ export class WebcamFaceTracker {
   private running = false;
   private sessionSeq = 0;
   private lastVideoTime = -1;
+  private discardedThrough = -1;
   private videoFrameSeq = 0;
   private lastVideoFrameSeq = -1;
+  private discardedFrameSeq = -1;
   private videoFrameVideo: HTMLVideoElement | null = null;
   private videoFrameCallbackId: number | null = null;
+  private visibilityDoc: Document | null = null;
+  private trackEndedCleanups: Array<() => void> = [];
+  private pendingCalibration: {
+    mode: 'rvfc' | 'time';
+    after: number;
+    confirm: (telemetry: TrackingTelemetry) => void;
+  } | null = null;
   private lastDetectTimestampMs = -1;
   private lastStepMs = performance.now();
   private frameCounter = 0;
@@ -296,6 +313,36 @@ export class WebcamFaceTracker {
     this.modelAssetPath = options?.modelAssetPath || MODEL_LOCAL;
   }
 
+  private async initLandmarker(session: number): Promise<void> {
+    if (this.landmarker) return;
+    const { FaceLandmarker, FilesetResolver } = await import('@mediapipe/tasks-vision');
+    if (session !== this.sessionSeq) return;
+    const fileset = await FilesetResolver.forVisionTasks(this.wasmPath);
+    if (session !== this.sessionSeq) return;
+
+    const createLandmarker = (delegate: 'GPU' | 'CPU') =>
+      FaceLandmarker.createFromOptions(fileset, {
+        baseOptions: { modelAssetPath: this.modelAssetPath, delegate },
+        outputFaceBlendshapes: true,
+        outputFacialTransformationMatrixes: true,
+        runningMode: 'VIDEO',
+        numFaces: 1,
+      });
+
+    let landmarker: FaceLandmarker;
+    try {
+      landmarker = await createLandmarker('GPU');
+    } catch {
+      if (session !== this.sessionSeq) return;
+      landmarker = await createLandmarker('CPU');
+    }
+    if (session !== this.sessionSeq) {
+      landmarker.close();
+      return;
+    }
+    this.landmarker = landmarker;
+  }
+
   public async start(
     videoEl: HTMLVideoElement,
     unsupportedMessage = 'Camera access is unavailable.',
@@ -310,63 +357,41 @@ export class WebcamFaceTracker {
         throw new Error(unsupportedMessage);
       }
 
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: {
-          width: { ideal: 640 },
-          height: { ideal: 480 },
-          facingMode: 'user',
-          frameRate: { ideal: 30 },
-        },
-        audio: false,
-      });
-      if (session !== this.sessionSeq) {
-        stream.getTracks().forEach((track) => track.stop());
-        return;
-      }
-
-      this.stream = stream;
-      for (const track of stream.getVideoTracks()) {
-        track.addEventListener(
-          'ended',
-          () => {
-            if (this.sessionSeq !== session) return;
-            this.stop();
-            onEnded?.();
+      const cameraPromise = navigator.mediaDevices
+        .getUserMedia({
+          video: {
+            width: { ideal: 640 },
+            height: { ideal: 480 },
+            facingMode: 'user',
+            frameRate: { ideal: 30 },
           },
-          { once: true }
-        );
-      }
-      await this.attachVideo(this.video);
+          audio: false,
+        })
+        .then(async (stream) => {
+          if (session !== this.sessionSeq) {
+            stream.getTracks().forEach((track) => track.stop());
+            return;
+          }
+
+          this.stream = stream;
+          for (const track of stream.getVideoTracks()) {
+            if (typeof track.addEventListener !== 'function') continue;
+            const handleEnded = () => {
+              if (this.sessionSeq !== session) return;
+              this.stop();
+              onEnded?.();
+            };
+            track.addEventListener('ended', handleEnded, { once: true });
+            if (typeof track.removeEventListener === 'function') {
+              this.trackEndedCleanups.push(() => track.removeEventListener('ended', handleEnded));
+            }
+          }
+          await this.attachVideo(this.video ?? videoEl);
+        });
+
+      const landmarkerPromise = this.initLandmarker(session);
+      await Promise.all([cameraPromise, landmarkerPromise]);
       if (session !== this.sessionSeq) return;
-
-      if (!this.landmarker) {
-        const { FaceLandmarker, FilesetResolver } = await import('@mediapipe/tasks-vision');
-        if (session !== this.sessionSeq) return;
-        const fileset = await FilesetResolver.forVisionTasks(this.wasmPath);
-        if (session !== this.sessionSeq) return;
-
-        const createLandmarker = (delegate: 'GPU' | 'CPU') =>
-          FaceLandmarker.createFromOptions(fileset, {
-            baseOptions: { modelAssetPath: this.modelAssetPath, delegate },
-            outputFaceBlendshapes: true,
-            outputFacialTransformationMatrixes: true,
-            runningMode: 'VIDEO',
-            numFaces: 1,
-          });
-
-        let landmarker: FaceLandmarker;
-        try {
-          landmarker = await createLandmarker('GPU');
-        } catch {
-          if (session !== this.sessionSeq) return;
-          landmarker = await createLandmarker('CPU');
-        }
-        if (session !== this.sessionSeq) {
-          landmarker.close();
-          return;
-        }
-        this.landmarker = landmarker;
-      }
 
       this.running = true;
       this.lastStepMs = performance.now();
@@ -384,6 +409,7 @@ export class WebcamFaceTracker {
     if (this.video !== videoEl) {
       if (this.video) {
         this.clearVideoFrameWatcher();
+        this.detachVisibilityListener();
         this.video.srcObject = null;
       }
       this.video = videoEl;
@@ -392,14 +418,18 @@ export class WebcamFaceTracker {
 
     const stream = this.stream;
     if (!stream || videoEl.srcObject === stream) {
-      if (stream && videoEl.srcObject === stream && this.videoFrameVideo !== videoEl) {
-        this.startVideoFrameWatcher(videoEl);
+      if (stream && videoEl.srcObject === stream) {
+        this.attachVisibilityListener(videoEl);
+        if (this.videoFrameVideo !== videoEl) {
+          this.startVideoFrameWatcher(videoEl);
+        }
       }
       return;
     }
     this.clearVideoFrameWatcher();
     this.resetVideoFrameDedupe();
     videoEl.srcObject = stream;
+    this.attachVisibilityListener(videoEl);
     try {
       await videoEl.play();
     } catch (err) {
@@ -411,21 +441,70 @@ export class WebcamFaceTracker {
     }
   }
 
-  public stop(): void {
-    this.sessionSeq++;
-    this.running = false;
-    this.clearVideoFrameWatcher();
-    this.resetVideoFrameDedupe();
+  private clearFrameHistory(): void {
     this.latestLandmarks = [];
     this.lastTelemetry = null;
     this.filters.clear();
     this.smoothed = {};
     this.hasPoseSample = false;
+    this.frameCounter = 0;
+    this.currentFps = 0;
+  }
+
+  /**
+   * Discards cached pose, telemetry, and filter state, waiting for a fresher video frame before
+   * emitting again. Safe to call even while camera startup is still in progress.
+   */
+  public discardCachedFrame(): void {
+    if (!this.video) return;
+    if (this.videoFrameVideo === this.video) {
+      this.discardedFrameSeq = Math.max(this.lastVideoFrameSeq, this.videoFrameSeq);
+      this.discardedThrough = -1;
+    } else {
+      const time = this.video.currentTime;
+      this.discardedThrough = Math.max(this.lastVideoTime, Number.isFinite(time) ? time : -1);
+      this.discardedFrameSeq = -1;
+    }
+    this.clearFrameHistory();
+  }
+
+  /**
+   * Calibrates neutral pose on the next fresh video frame carrying a valid finite 4x4 facial
+   * transformation matrix, superseding any earlier pending calibration request.
+   */
+  public calibrateOnNextPose(confirm: (telemetry: TrackingTelemetry) => void): void {
+    if (!this.running || !this.video) return;
+    if (this.videoFrameVideo === this.video) {
+      this.pendingCalibration = {
+        mode: 'rvfc',
+        after: Math.max(this.lastVideoFrameSeq, this.videoFrameSeq),
+        confirm,
+      };
+    } else {
+      const time = this.video.currentTime;
+      this.pendingCalibration = {
+        mode: 'time',
+        after: Math.max(this.lastVideoTime, Number.isFinite(time) ? time : -1),
+        confirm,
+      };
+    }
+  }
+
+  public stop(): void {
+    this.sessionSeq++;
+    this.running = false;
+    this.pendingCalibration = null;
+    this.clearVideoFrameWatcher();
+    this.detachVisibilityListener();
+    this.resetVideoFrameDedupe();
+    this.clearFrameHistory();
     this.lastRawPose.posZ = undefined;
     if (this.posZAutoSeeded) {
       this.calibration.posZ = undefined;
       this.posZAutoSeeded = false;
     }
+    for (const cleanup of this.trackEndedCleanups) cleanup();
+    this.trackEndedCleanups = [];
     if (this.stream) {
       this.stream.getTracks().forEach((t) => t.stop());
       this.stream = null;
@@ -434,6 +513,49 @@ export class WebcamFaceTracker {
       this.video.srcObject = null;
       this.video = null;
     }
+  }
+
+  /**
+   * Stops active tracking, detaches listeners, and releases the MediaPipe `FaceLandmarker`.
+   */
+  public dispose(): void {
+    this.stop();
+    this.lastDetectTimestampMs = -1;
+    if (this.landmarker) {
+      try {
+        this.landmarker.close();
+      } catch {
+        // Ignore close failures on already-released MediaPipe instances.
+      }
+      this.landmarker = null;
+    }
+  }
+
+  private readonly handleVisibilityChange = (): void => {
+    const video = this.video;
+    const doc = this.visibilityDoc ?? video?.ownerDocument;
+    if (!video || !this.stream || doc?.hidden) return;
+    if (!video.paused) return;
+    void Promise.resolve(video.play()).catch(() => {
+      // Transient foreground resume failures are non-fatal; next user gesture or tick can retry.
+    });
+  };
+
+  private attachVisibilityListener(video: HTMLVideoElement): void {
+    const doc = video.ownerDocument ?? (typeof document !== 'undefined' ? document : null);
+    if (this.visibilityDoc === doc) return;
+    this.detachVisibilityListener();
+    if (doc && typeof doc.addEventListener === 'function') {
+      doc.addEventListener('visibilitychange', this.handleVisibilityChange);
+      this.visibilityDoc = doc;
+    }
+  }
+
+  private detachVisibilityListener(): void {
+    if (this.visibilityDoc && typeof this.visibilityDoc.removeEventListener === 'function') {
+      this.visibilityDoc.removeEventListener('visibilitychange', this.handleVisibilityChange);
+    }
+    this.visibilityDoc = null;
   }
 
   private clearVideoFrameWatcher(): void {
@@ -455,8 +577,10 @@ export class WebcamFaceTracker {
 
   private resetVideoFrameDedupe(): void {
     this.lastVideoTime = -1;
+    this.discardedThrough = -1;
     this.videoFrameSeq = 0;
     this.lastVideoFrameSeq = -1;
+    this.discardedFrameSeq = -1;
   }
 
   private startVideoFrameWatcher(video: HTMLVideoElement): void {
@@ -501,6 +625,36 @@ export class WebcamFaceTracker {
     config: FaceTrackingConfig,
     options?: { petEyeCompensation?: boolean }
   ): { params: Partial<ParamValues> | null; telemetry: TrackingTelemetry } {
+    if (this.discardedFrameSeq >= 0 || this.discardedThrough >= 0) {
+      if (!this.running || !this.video || !isVideoFrameReady(this.video)) {
+        return { params: null, telemetry: createIdleTelemetry(false, 0) };
+      }
+      const usesWatcher = this.videoFrameVideo === this.video;
+      if (this.discardedFrameSeq >= 0) {
+        if (usesWatcher && this.videoFrameSeq <= this.discardedFrameSeq) {
+          return { params: null, telemetry: createIdleTelemetry(false, 0) };
+        }
+        if (!usesWatcher) {
+          const time = this.video.currentTime;
+          if (!Number.isFinite(time) || time <= this.lastVideoTime) {
+            return { params: null, telemetry: createIdleTelemetry(false, 0) };
+          }
+        }
+      } else if (usesWatcher) {
+        if (this.videoFrameSeq <= Math.max(0, this.lastVideoFrameSeq)) {
+          return { params: null, telemetry: createIdleTelemetry(false, 0) };
+        }
+      } else {
+        const time = this.video.currentTime;
+        if (!Number.isFinite(time) || time <= this.discardedThrough) {
+          return { params: null, telemetry: createIdleTelemetry(false, 0) };
+        }
+      }
+      this.discardedFrameSeq = -1;
+      this.discardedThrough = -1;
+      this.fpsTimestamp = performance.now();
+    }
+
     if (!this.running || !this.video || !this.landmarker || !isVideoFrameReady(this.video)) {
       this.lastVideoTime = -1;
       this.lastVideoFrameSeq = -1;
@@ -618,24 +772,6 @@ export class WebcamFaceTracker {
     const eyeSens = config.eyeSensitivity;
     const mouthSens = config.mouthSensitivity;
 
-    const { yawDeg, pitchDeg, rollDeg } = mapWebcamHeadAngles(
-      { yaw: rawYaw, pitch: rawPitch, roll: rawRoll },
-      this.calibration,
-      headSens,
-      config.mirror
-    );
-    const {
-      posX: bodyPosX,
-      posY: bodyPosY,
-      posZ: bodyPosZ,
-    } = mapWebcamBodyPosition(
-      { x: rawPosX, y: rawPosY, z: rawPosZ ?? DEFAULT_WEBCAM_DEPTH_Z },
-      this.calibration,
-      headSens,
-      config.mirror,
-      yawDeg
-    );
-
     // Eyes & Gaze (optional pet-mode downward-gaze anti-squint & centering compensation)
     const blinkL = bs.eyeBlinkLeft ?? 0;
     const blinkR = bs.eyeBlinkRight ?? 0;
@@ -650,7 +786,7 @@ export class WebcamFaceTracker {
     const lookDownR = bs.eyeLookDownRight ?? 0;
     const lookDown = (lookDownL + lookDownR) * 0.5;
 
-    const eyeGaze = computeEyeAndGazeParams({
+    const eyeInput = {
       blinkL,
       blinkR,
       wideL,
@@ -670,7 +806,8 @@ export class WebcamFaceTracker {
       calibrationGazeY: this.calibration.gazeY,
       calibrationBlinkL: this.calibration.blinkL,
       calibrationBlinkR: this.calibration.blinkR,
-    });
+    };
+    let eyeGaze = computeEyeAndGazeParams(eyeInput);
 
     this.lastRawPose = {
       yaw: rawYaw,
@@ -686,6 +823,48 @@ export class WebcamFaceTracker {
       blinkR,
     };
     this.hasPoseSample = true;
+
+    // Apply the baseline before mapping this frame, including the cached result
+    // returned if the camera stalls again immediately after calibration.
+    const pending = this.pendingCalibration;
+    const matrix = result.facialTransformationMatrixes?.[0]?.data;
+    const isFreshForCalibration =
+      pending !== null &&
+      (pending.mode === 'rvfc'
+        ? usesVideoFrameWatcher && this.lastVideoFrameSeq > pending.after
+        : this.lastVideoTime > pending.after);
+    let confirmCalibration: ((telemetry: TrackingTelemetry) => void) | null = null;
+    if (pending && isFreshForCalibration && isValidPoseMatrix(matrix)) {
+      this.pendingCalibration = null;
+      confirmCalibration = pending.confirm;
+      this.calibrateNeutral();
+      this.filters.clear();
+      eyeGaze = computeEyeAndGazeParams({
+        ...eyeInput,
+        calibrationGazeX: eyeGaze.rawGazeX,
+        calibrationGazeY: eyeGaze.rawGazeY,
+        calibrationBlinkL: blinkL,
+        calibrationBlinkR: blinkR,
+      });
+    }
+
+    const { yawDeg, pitchDeg, rollDeg } = mapWebcamHeadAngles(
+      { yaw: rawYaw, pitch: rawPitch, roll: rawRoll },
+      this.calibration,
+      headSens,
+      config.mirror
+    );
+    const {
+      posX: bodyPosX,
+      posY: bodyPosY,
+      posZ: bodyPosZ,
+    } = mapWebcamBodyPosition(
+      { x: rawPosX, y: rawPosY, z: rawPosZ ?? DEFAULT_WEBCAM_DEPTH_Z },
+      this.calibration,
+      headSens,
+      config.mirror,
+      yawDeg
+    );
 
     const mappedEyeLOpen = eyeGaze.eyeLOpen;
     const mappedEyeROpen = eyeGaze.eyeROpen;
@@ -806,6 +985,7 @@ export class WebcamFaceTracker {
       eyeBlinkR: clamp(blinkR, 0, 1),
     };
     this.lastTelemetry = telemetry;
+    confirmCalibration?.(telemetry);
 
     return {
       params: this.smoothed,
