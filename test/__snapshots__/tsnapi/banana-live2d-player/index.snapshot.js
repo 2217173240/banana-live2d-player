@@ -122,6 +122,7 @@ export class Live2DWebGLRenderer {
   lips
   lashThroughParts
   browParts
+  gripParts
   head9AxisDeformers
   head9AxisStates
   h9LocalSet
@@ -501,6 +502,7 @@ export function refineRender(_, _, _) {}
 export function resolveArmAnchor(_, _, _) {}
 export function resolveCanvasPixelCoords(_, _, _, _, _) {}
 export function resolveEffectiveGripMode(_, _) {}
+export function resolveGripOrder(_) {}
 export function resolveHeadFinAnchor(_, _, _) {}
 export function resolveMouthProfile(_) {}
 export function resolvePartZAnchors(_, _) {}
