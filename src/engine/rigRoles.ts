@@ -276,6 +276,10 @@ function named(id: string, names: readonly string[]): boolean {
   return false;
 }
 
+const PROP_GLASSES_RE = /^prop_glasses\d*(?:[_-]|$)/;
+const PROP_HEAD_TOKEN_RE = /(?:^|[_-])(?:hat|helmet)\d*(?:[_-]|$)/;
+const PROP_HAND_TOKEN_RE = /(?:^|[_-])hand\d*(?:[_-]|$)/;
+
 /**
  * What a part's id says it is, by the naming convention above. `group` (the rig's own grouping:
  * head, face, hair, body ...) decides only where an unrecognised part goes: with the head, or
@@ -286,9 +290,9 @@ export function roleFromName(id: string, group?: string): { role: RigRole; side:
 
   // Things she holds, wears or has floating beside her.
   if (id.startsWith('prop_')) {
-    if (/(?:^|[_-])(hat|helmet)(?:$|[_-])/.test(id)) return { role: 'prop_head', side: 0 };
-    const held = id.includes('rice') || id.includes('basin') || id.includes('hand');
-    return { role: held ? 'prop_hand' : 'prop_float', side: token };
+    if (PROP_GLASSES_RE.test(id)) return { role: 'glasses', side: 0 };
+    if (PROP_HEAD_TOKEN_RE.test(id)) return { role: 'prop_head', side: 0 };
+    return { role: PROP_HAND_TOKEN_RE.test(id) ? 'prop_hand' : 'prop_float', side: token };
   }
 
   if (id.startsWith('eye_L_') || id.startsWith('eye_R_')) {

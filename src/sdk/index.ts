@@ -46,6 +46,8 @@ export {
   deformPendantRestInPlace,
   evalPendantSwingAngle,
   resolveEffectiveGripMode,
+  resolveGripOrder,
+  type GripOrderNode,
 } from '../engine/gripBinding.ts';
 export {
   resolvePartZAnchors,

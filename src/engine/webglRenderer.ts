@@ -47,6 +47,7 @@ import {
   evalPendantSwingAngle,
   gripAxisBreaks,
   resolveEffectiveGripMode,
+  resolveGripOrder,
   sampleGridInto,
   type GripGridMesh,
 } from './gripBinding.ts';
@@ -492,6 +493,7 @@ interface CachedRigEntry {
   layers: LayerSets;
   lashThroughParts: LoadedPart[];
   browParts: LoadedPart[];
+  gripParts: LoadedPart[];
   head9AxisDeformers: LoadedHead9AxisDeformer[];
   hasIndependentPupilsL: boolean;
   hasIndependentPupilsR: boolean;
@@ -900,6 +902,7 @@ export class Live2DWebGLRenderer {
   private readonly lips = new LipSeam();
   private lashThroughParts: LoadedPart[] = [];
   private browParts: LoadedPart[] = [];
+  private gripParts: LoadedPart[] = [];
   private head9AxisDeformers: LoadedHead9AxisDeformer[] = [];
   private head9AxisStates: Head9AxisDeformerState[] = [];
   private h9LocalSet = false;
@@ -1134,6 +1137,7 @@ export class Live2DWebGLRenderer {
     this.layers = NO_LAYERS;
     this.lashThroughParts = [];
     this.browParts = [];
+    this.gripParts = [];
     this.head9AxisDeformers = [];
     this.head9AxisStates = [];
     this.lastTurnOn = false;
@@ -1319,6 +1323,7 @@ export class Live2DWebGLRenderer {
     this.layers = entry.layers;
     this.lashThroughParts = entry.lashThroughParts;
     this.browParts = entry.browParts;
+    this.gripParts = entry.gripParts;
     this.head9AxisDeformers = entry.head9AxisDeformers;
     this.head9AxisStates = entry.head9AxisDeformers.map((d) => d.state);
     this.anchors = entry.anchors;
@@ -1381,6 +1386,11 @@ export class Live2DWebGLRenderer {
     }
 
     const sorted = [...manifest.parts].sort((a, b) => a.zIndex - b.zIndex);
+    const orderedGripIndices = sorted.some((p) => p.grip !== undefined)
+      ? resolveGripOrder(
+          sorted.map((meta, index) => ({ id: meta.id, grip: meta.grip, index }))
+        ).map((node) => node.index)
+      : [];
     const readImage = loader ?? loadImage;
     const images = await Promise.all(
       sorted.map((part) => readImage(sources?.get(part) ?? part.src))
@@ -2021,6 +2031,7 @@ export class Live2DWebGLRenderer {
         );
     }
 
+    const gripParts = orderedGripIndices.map((idx) => newParts[idx]);
     const newEntry: CachedRigEntry = {
       glues,
       armSwing,
@@ -2033,6 +2044,7 @@ export class Live2DWebGLRenderer {
       layers,
       lashThroughParts,
       browParts,
+      gripParts,
       head9AxisDeformers,
       hasIndependentPupilsL,
       hasIndependentPupilsR,
@@ -4011,8 +4023,8 @@ export class Live2DWebGLRenderer {
   }
 
   private applyGripBindings(): void {
-    for (let i = 0; i < this.parts.length; i++) {
-      const part = this.parts[i];
+    for (let i = 0; i < this.gripParts.length; i++) {
+      const part = this.gripParts[i];
       const grip = part.meta.grip;
       if (!grip || !part.meta.visible) continue;
       const target = this.partMap.get(grip.part);

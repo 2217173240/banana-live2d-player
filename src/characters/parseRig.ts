@@ -9,7 +9,7 @@ import type {
   PartZAnchor,
   VowelPreset,
 } from '../types/live2d.ts';
-import { resolveEffectiveGripMode } from '../engine/gripBinding.ts';
+import { resolveEffectiveGripMode, resolveGripOrder } from '../engine/gripBinding.ts';
 import { resolvePartZAnchors } from '../engine/zAnchor.ts';
 import type {
   CharacterId,
@@ -2613,33 +2613,37 @@ export function parseRigManifest(
     return meta;
   });
 
-  // Grip targets may come after the source part, so check them after all parts are read.
-  const validateGripTarget = (
-    source: Live2DPartMeta,
-    targetId: string,
-    point: readonly [number, number]
-  ): void => {
-    const targets = parts.filter((p) => p.id === targetId);
-    if (targets.length !== 1 || targets[0].grip) {
-      throw new Error(`Invalid grip on "${source.id}": expected one unbound target "${targetId}"`);
+  // Grip targets may come after the source part or form multi-hop chains, so validate the DAG after all parts are read.
+  const gripOrderedParts = resolveGripOrder(parts);
+  if (gripOrderedParts.length > 0) {
+    const partById = new Map<string, Live2DPartMeta>();
+    for (const part of parts) {
+      if (!partById.has(part.id)) partById.set(part.id, part);
     }
-    const [gx, gy] = point;
-    if (gx < 0 || gy < 0 || gx > canvasWidth || gy > canvasHeight) {
-      throw new Error(`Invalid grip on "${source.id}": point outside canvas`);
-    }
-    for (const part of [source, targets[0]]) {
-      const { x, y, w, h } = part.bounds;
-      if (gx < x || gy < y || gx > x + w || gy > y + h) {
-        throw new Error(`Invalid grip on "${source.id}": point outside "${part.id}" bounds`);
+    const validateGripPoint = (
+      source: Live2DPartMeta,
+      target: Live2DPartMeta,
+      point: readonly [number, number]
+    ): void => {
+      const [gx, gy] = point;
+      if (gx < 0 || gy < 0 || gx > canvasWidth || gy > canvasHeight) {
+        throw new Error(`Invalid grip on "${source.id}": point outside canvas`);
       }
-    }
-  };
-  for (const source of parts) {
-    const { grip } = source;
-    if (!grip) continue;
-    validateGripTarget(source, grip.part, grip.at);
-    if (grip.at2) {
-      validateGripTarget(source, grip.part2 ?? grip.part, grip.at2);
+      for (const part of [source, target]) {
+        const { x, y, w, h } = part.bounds;
+        if (gx < x || gy < y || gx > x + w || gy > y + h) {
+          throw new Error(`Invalid grip on "${source.id}": point outside "${part.id}" bounds`);
+        }
+      }
+    };
+    for (const source of gripOrderedParts) {
+      const grip = source.grip!;
+      const target = partById.get(grip.part)!;
+      validateGripPoint(source, target, grip.at);
+      if (grip.at2) {
+        const target2 = grip.part2 ? partById.get(grip.part2)! : target;
+        validateGripPoint(source, target2, grip.at2);
+      }
     }
   }
 

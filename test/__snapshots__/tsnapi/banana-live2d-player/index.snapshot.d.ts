@@ -43,6 +43,13 @@ export interface CuteRigPlayerOptions {
   onError?: (_: unknown) => void;
   renderer?: PlayerRendererLike;
 }
+export interface GripOrderNode {
+  readonly id: string;
+  readonly grip?: {
+    readonly part: string;
+    readonly part2?: string;
+  };
+}
 export interface Live2DWebGLDisposeOptions {
   releaseContext?: boolean;
 }
@@ -268,6 +275,7 @@ export declare class Live2DWebGLRenderer {
   private readonly lips;
   private lashThroughParts;
   private browParts;
+  private gripParts;
   private head9AxisDeformers;
   private head9AxisStates;
   private h9LocalSet;
@@ -680,6 +688,7 @@ export declare function resolveCanvasPixelCoords(_: number, _: number, _: Canvas
   glY: number;
 } | null;
 export declare function resolveEffectiveGripMode(_: Readonly<PartGrip>, _: boolean): PartGripMode;
+export declare function resolveGripOrder<T extends GripOrderNode>(_: readonly T[]): T[];
 export declare function resolveHeadFinAnchor<T extends AnchorPartLike>(_: readonly T[], _: ReadonlyMap<string, T>, _: 'L' | 'R'): T | undefined;
 export declare function resolveMouthProfile(_: RigMouthProfile | undefined): ResolvedMouthProfile;
 export declare function resolvePartZAnchors<T extends ZAnchorPartLike>(_: readonly T[], _?: number): void;

@@ -315,30 +315,31 @@ describe('pendant role, orthogonal grip modes, and zAnchor', () => {
         makeAnchored({ part: 'face_base', at: [440, 440], part2: 'missing_part', at2: [540, 440] }),
         PACK_ID
       )
-    ).toThrow(/unbound target "missing_part"/);
+    ).toThrow(/unique target "missing_part"/);
 
-    // Multi-hop chain via part2
-    expect(() =>
-      parseRigManifest(
-        makeAnchored({ part: 'face_base', at: [440, 440], part2: 'chained_mid', at2: [540, 440] }, [
-          {
-            id: 'chained_mid',
-            label: 'Chained Mid',
-            group: 'accessory',
-            src: './parts/chained_mid.png',
-            zIndex: 26,
-            opacity: 1,
-            visible: true,
-            meshCols: 2,
-            meshRows: 2,
-            bounds: { x: 420, y: 380, w: 200, h: 200 },
-            pivot: [450, 400],
-            grip: { part: 'face_base', at: [500, 440] },
-          },
-        ]),
-        PACK_ID
-      )
-    ).toThrow(/unbound target "chained_mid"/);
+    // Acyclic multi-hop chain via part2 parses cleanly
+    const chainedViaPart2 = parseRigManifest(
+      makeAnchored({ part: 'face_base', at: [440, 440], part2: 'chained_mid', at2: [540, 440] }, [
+        {
+          id: 'chained_mid',
+          label: 'Chained Mid',
+          group: 'accessory',
+          src: './parts/chained_mid.png',
+          zIndex: 26,
+          opacity: 1,
+          visible: true,
+          meshCols: 2,
+          meshRows: 2,
+          bounds: { x: 420, y: 380, w: 200, h: 200 },
+          pivot: [450, 400],
+          grip: { part: 'face_base', at: [500, 440] },
+        },
+      ]),
+      PACK_ID
+    );
+    expect(chainedViaPart2.parts.find((p) => p.id === 'strap_part')?.grip?.part2).toBe(
+      'chained_mid'
+    );
 
     // Cycle involving part2 (strap_part.part2 -> cycle_peer, cycle_peer.part -> strap_part)
     expect(() =>
@@ -361,7 +362,7 @@ describe('pendant role, orthogonal grip modes, and zAnchor', () => {
         ]),
         PACK_ID
       )
-    ).toThrow(/unbound target/);
+    ).toThrow(/grip cycle: cycle_peer -> strap_part -> cycle_peer/i);
 
     // at2 outside canvas
     expect(() =>
