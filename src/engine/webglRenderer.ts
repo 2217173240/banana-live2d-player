@@ -522,6 +522,23 @@ const BACK_SHADOW_TAPS = [
 const BACK_SHADOW_CENTER = [0, 0, 1];
 /** The fringe's shadow on the skin: a soft cool violet. */
 const FRINGE_SHADOW_COLOR = [0.24, 0.19, 0.42] as const;
+const WIREFRAME_LIGHT_BG_COLOR = [0.114, 0.306, 0.847] as const;
+const WIREFRAME_DARK_BG_COLOR = [0.322, 0.78, 1.0] as const;
+
+export function resolveWireframeColor(
+  options: Pick<RenderOptions, 'backgroundStyle' | 'wireframeColor'>
+): readonly [number, number, number] {
+  if (
+    options.wireframeColor &&
+    options.wireframeColor.length === 3 &&
+    options.wireframeColor.every((c) => Number.isFinite(c))
+  ) {
+    return options.wireframeColor;
+  }
+  return options.backgroundStyle === 'studio' || options.backgroundStyle === 'md3'
+    ? WIREFRAME_LIGHT_BG_COLOR
+    : WIREFRAME_DARK_BG_COLOR;
+}
 
 const BACK_HAIR_SHADOW_COLOR = [0.3, 0.3, 0.36] as const;
 const NO_LAYERS: LayerSets = {
@@ -5695,20 +5712,18 @@ export class Live2DWebGLRenderer {
       this.cachedVao = targetVao;
     }
 
-    if (mode !== 1) {
-      if (this.cachedTexUnit !== 0) {
-        gl.activeTexture(gl.TEXTURE0);
-        this.cachedTexUnit = 0;
-      }
-      if (this.cachedBoundTexture !== part.texture) {
-        gl.bindTexture(gl.TEXTURE_2D, part.texture);
-        this.cachedBoundTexture = part.texture;
-        this.sampling.use(gl, part.sampling);
-      }
-      if (!this.cachedTexUniformBound) {
-        gl.uniform1i(this.uTex, 0);
-        this.cachedTexUniformBound = true;
-      }
+    if (this.cachedTexUnit !== 0) {
+      gl.activeTexture(gl.TEXTURE0);
+      this.cachedTexUnit = 0;
+    }
+    if (this.cachedBoundTexture !== part.texture) {
+      gl.bindTexture(gl.TEXTURE_2D, part.texture);
+      this.cachedBoundTexture = part.texture;
+      this.sampling.use(gl, part.sampling);
+    }
+    if (!this.cachedTexUniformBound) {
+      gl.uniform1i(this.uTex, 0);
+      this.cachedTexUniformBound = true;
     }
 
     if (this.cachedOffsetX !== offsetX || this.cachedOffsetY !== offsetY) {
@@ -6265,11 +6280,14 @@ export class Live2DWebGLRenderer {
     }
 
     if (options.showMeshWireframe) {
-      this.setBlend(true, gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+      const wfCol = resolveWireframeColor(options);
+      gl.uniform3f(this.uShadowCol, wfCol[0], wfCol[1], wfCol[2]);
+      this.setBlend(true, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
       for (const part of this.parts) {
         if (!part.meta.visible || part.liveOpacity <= 0.05) continue;
-        this.drawPartMesh(part, 0.45, 0, 0, 0, 1);
+        this.drawPartMesh(part, 0.48, 0, 0, 0, 1);
       }
+      gl.uniform3f(this.uShadowCol, ...FRINGE_SHADOW_COLOR);
     }
 
     // Leave no dangling VAO bound after frame completion
