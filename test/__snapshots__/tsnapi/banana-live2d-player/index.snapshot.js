@@ -412,7 +412,8 @@ export class Live2DWebGLRenderer {
   isOpaqueAtClientPoint(_, _, _) {}
   faceClientPoint() {}
   captureSnapshot() {}
-  dispose() {}
+  releaseContext() {}
+  dispose(_) {}
 }
 export class ModelMotionPlayer {
   idle

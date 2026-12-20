@@ -15,6 +15,7 @@ export {
 } from './player.ts';
 export {
   Live2DWebGLRenderer,
+  type Live2DWebGLDisposeOptions,
   type Live2DWebGLRendererOptions,
   type LoadRigOptions,
 } from '../engine/webglRenderer.ts';
