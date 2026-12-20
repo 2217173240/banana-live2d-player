@@ -97,6 +97,7 @@ export const ROLE_INFO = {
   prop_head: info('prop', 'head'),
   prop_hand: info('prop', 'body'),
   prop_float: info('prop', 'body'),
+  pendant: info('prop', 'head'),
 
   // A part that is none of the above: say only whether it belongs to the head or the body.
   fallback_head: info('prop', 'head'),
@@ -247,6 +248,7 @@ const NAME_RULES: readonly NameRule[] = [
   ['arm_limb', 'token', 'arm_L', 'arm_R', 'sleeve_', 'hand_'],
   ['lower_body', 'token', 'leg_', 'shoe_'],
   ['chest_accessory', 'token', 'bodice_', 'collar_', 'brooch', 'badge_', 'shoulder_lace_'],
+  ['pendant', 'token', 'pendant_'],
 ];
 
 /** The side an id names with a separate L or R token: "arm_L", "ribbon_R2", "L_cuff". */

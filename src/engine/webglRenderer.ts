@@ -40,7 +40,12 @@ import {
 } from './hairRoots.ts';
 import {
   applyGripOffsetInPlace,
+  applyRigidGripOffsetInPlace,
+  applySimilarityGripFromRestInPlace,
+  deformPendantRestInPlace,
+  evalPendantSwingAngle,
   gripAxisBreaks,
+  resolveEffectiveGripMode,
   sampleGridInto,
   type GripGridMesh,
 } from './gripBinding.ts';
@@ -979,6 +984,7 @@ export class Live2DWebGLRenderer {
   private fJawCenterX = 0;
   private fJawInvWidth = 0.01;
   private fTailTravelActive = false;
+  private fPendantSwing = 0;
   private fTimeSec = 0;
   private fBustActive = false;
   private fBustDX = 0;
@@ -3739,6 +3745,7 @@ export class Live2DWebGLRenderer {
       this.fJawDropPx = 0;
     }
     this.fTailTravelActive = Math.abs(p.ParamTailSway) > 0.002;
+    this.fPendantSwing = evalPendantSwingAngle(p.ParamHairSide1 ?? 0, 1);
 
     // Bust field (amplitudes in px, scaled by the rig's own amount)
     const bust = manifest.bust;
@@ -3920,6 +3927,7 @@ export class Live2DWebGLRenderer {
 
   private readonly gripTarget = new Float32Array(2);
   private readonly gripSelf = new Float32Array(2);
+  private readonly gripTarget2 = new Float32Array(2);
 
   /**
    * Rig-declared grip bindings (`grip: { part, at }`): after every part has been deformed this
@@ -3958,17 +3966,56 @@ export class Live2DWebGLRenderer {
       if (!target || !target.meta.visible) continue;
       const [gx, gy] = grip.at;
       sampleGridInto(target.grid, gx, gy, this.gripTarget);
-      sampleGridInto(part.grid, gx, gy, this.gripSelf);
-      applyGripOffsetInPlace(
-        part.deformedPositions,
-        part.basePositions,
-        part.rootX,
-        part.rootY,
-        gx,
-        gy,
-        this.gripTarget[0] - this.gripSelf[0],
-        this.gripTarget[1] - this.gripSelf[1]
-      );
+      const mode = resolveEffectiveGripMode(grip, part.role === Role.PENDANT);
+      if (grip.at2) {
+        const target2 = grip.part2 ? this.partMap.get(grip.part2) : target;
+        if (!target2 || !target2.meta.visible) continue;
+        sampleGridInto(target2.grid, grip.at2[0], grip.at2[1], this.gripTarget2);
+        applySimilarityGripFromRestInPlace(
+          part.deformedPositions,
+          part.basePositions,
+          gx,
+          gy,
+          grip.at2[0],
+          grip.at2[1],
+          this.gripTarget[0],
+          this.gripTarget[1],
+          this.gripTarget2[0],
+          this.gripTarget2[1]
+        );
+      } else if (mode === 'pendulum') {
+        deformPendantRestInPlace(
+          part.basePositions,
+          part.deformedPositions,
+          gx,
+          gy,
+          this.fPendantSwing
+        );
+        applyRigidGripOffsetInPlace(
+          part.deformedPositions,
+          this.gripTarget[0] - gx,
+          this.gripTarget[1] - gy
+        );
+      } else if (mode === 'rigid') {
+        sampleGridInto(part.grid, gx, gy, this.gripSelf);
+        applyRigidGripOffsetInPlace(
+          part.deformedPositions,
+          this.gripTarget[0] - this.gripSelf[0],
+          this.gripTarget[1] - this.gripSelf[1]
+        );
+      } else {
+        sampleGridInto(part.grid, gx, gy, this.gripSelf);
+        applyGripOffsetInPlace(
+          part.deformedPositions,
+          part.basePositions,
+          part.rootX,
+          part.rootY,
+          gx,
+          gy,
+          this.gripTarget[0] - this.gripSelf[0],
+          this.gripTarget[1] - this.gripSelf[1]
+        );
+      }
       part.bufferDirty = true;
     }
   }
@@ -5529,6 +5576,23 @@ export class Live2DWebGLRenderer {
           this.rotate2DInPlace(x, y, rootX, rootY, tilt);
           x = this.tmpX + drift + this.fAx * 0.26;
           y = this.tmpY + bob + this.fAy * 0.16;
+          break;
+        }
+        case Role.PENDANT: {
+          // Gravity-plumb hanging part: pendulum/2-point grip overrides directly from rest in
+          // applyGripBindings(); un-gripped or blend/rigid-gripped pendants swing around pivot
+          // and follow the head.
+          const gripMode = part.meta.grip ? resolveEffectiveGripMode(part.meta.grip, true) : null;
+          if (!part.meta.grip?.at2 && gripMode !== 'pendulum') {
+            if (this.fPendantSwing !== 0) {
+              this.rotate2DInPlace(x, y, rootX, rootY, this.fPendantSwing);
+              x = this.tmpX;
+              y = this.tmpY;
+            }
+            this.applyHeadTransformInPlace(x, y, 0.35, 0.35, 0.04);
+            x = this.tmpX;
+            y = this.tmpY;
+          }
           break;
         }
         case Role.FALLBACK_HEAD: {

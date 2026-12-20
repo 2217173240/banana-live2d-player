@@ -121,11 +121,21 @@ export interface UnifiedSkirtBounds {
   skirtW: number;
   skirtH: number;
 }
+export interface ZAnchorPartLike {
+  readonly id: string;
+  readonly group?: Live2DPartMeta['group'];
+  readonly role?: Live2DPartMeta['role'];
+  readonly side?: Live2DPartMeta['side'];
+  readonly roleAs?: Live2DPartMeta['roleAs'];
+  zIndex: number;
+  readonly zAnchor?: PartZAnchor;
+}
 // #endregion
 
 // #region Types
 export type PartSide = 'L' | 'R' | 'C';
 export type RigRole = keyof typeof ROLE_INFO;
+export type ZAnchorSemanticToken = (typeof Z_ANCHOR_SEMANTIC_TOKENS)[number];
 // #endregion
 
 // #region Classes
@@ -363,6 +373,7 @@ export declare class Live2DWebGLRenderer {
   private fJawCenterX;
   private fJawInvWidth;
   private fTailTravelActive;
+  private fPendantSwing;
   private fTimeSec;
   private fBustActive;
   private fBustDX;
@@ -532,6 +543,7 @@ export declare class Live2DWebGLRenderer {
   private prepareFrameKinematics;
   private readonly gripTarget;
   private readonly gripSelf;
+  private readonly gripTarget2;
   private applyGlue;
   getGluePairs(_: string): readonly number[] | null;
   private applyGripBindings;
@@ -617,6 +629,9 @@ export declare class TongueFrame {
 // #endregion
 
 // #region Functions
+export declare function applyGripOffsetInPlace(_: Float32Array, _: Float32Array, _: number, _: number, _: number, _: number, _: number, _: number): void;
+export declare function applyRigidGripOffsetInPlace(_: Float32Array, _: number, _: number): void;
+export declare function applySimilarityGripFromRestInPlace(_: Float32Array, _: Readonly<Float32Array>, _: number, _: number, _: number, _: number, _: number, _: number, _: number, _: number): void;
 export declare function computeMouthScaleX(_: number, _: number, _: number, _: number, _: boolean): number;
 export declare function computePoutBlend(_: number, _: number, _: boolean): number;
 export declare function computeTailSpineSet(_: readonly AnchorPartLike[], _: ReadonlyMap<string, AnchorPartLike>, _: number, _: number): TailSpineSet;
@@ -624,7 +639,9 @@ export declare function computeUnifiedSkirtBounds(_: readonly AnchorPartLike[], 
 export declare function createDefaultPhysicsConfig(_?: Partial<PhysicsConfig>): PhysicsConfig;
 export declare function createDefaultRenderOptions(_?: Partial<RenderOptions>): RenderOptions;
 export declare function createPlayer(_: HTMLCanvasElement, _?: CuteRigPlayerOptions): Promise<CuteRigPlayer>;
+export declare function deformPendantRestInPlace(_: Readonly<Float32Array>, _: Float32Array, _: number, _: number, _: number): void;
 export declare function deriveRigCapabilities(_: readonly Live2DPartMeta[], _?: RigBustConfig | null, _?: HeadTurnConfig | null, _?: readonly ExpressionPreset[] | null, _?: readonly RigBlend[]): RigCapabilities;
+export declare function evalPendantSwingAngle(_: number, _: number): number;
 export declare function extraLabels(_: keyof typeof labels): {
   ParamHeadRibbon1: string;
   ParamHeadRibbon2: string;
@@ -657,8 +674,10 @@ export declare function resolveCanvasPixelCoords(_: number, _: number, _: Canvas
   glX: number;
   glY: number;
 } | null;
+export declare function resolveEffectiveGripMode(_: Readonly<PartGrip>, _: boolean): PartGripMode;
 export declare function resolveHeadFinAnchor<T extends AnchorPartLike>(_: readonly T[], _: ReadonlyMap<string, T>, _: 'L' | 'R'): T | undefined;
 export declare function resolveMouthProfile(_: RigMouthProfile | undefined): ResolvedMouthProfile;
+export declare function resolvePartZAnchors<T extends ZAnchorPartLike>(_: readonly T[], _?: number): void;
 export declare function resolveRigAssetUrl(_: string, _: string): string;
 export declare function resolveRole(_: RoleDeclaration & {
   readonly id: string;
@@ -689,6 +708,7 @@ export declare const Role: { readonly [K in RigRole as Uppercase<K>]: K; };
 export declare const ROLE_NAMES: readonly RigRole[];
 export declare const TONGUE_OPENS_MOUTH: number;
 export declare const TONGUE_STARTS: number;
+export declare const Z_ANCHOR_SEMANTIC_TOKENS: readonly ["back_hair", "body", "body_inner", "ear", "face", "face_base", "eyes", "hair_side", "hair_bangs", "headdress"];
 // #endregion
 
 // #region Referenced (internal)
@@ -752,7 +772,9 @@ export { PART_GROUPS }
 export { PartAngleFade }
 export { PartDrape }
 export { PartGrip }
+export { PartGripMode }
 export { PartRect }
+export { PartZAnchor }
 export { PhysicsChainSpec }
 export { PhysicsConfig }
 export { PhysicsExternalForce }

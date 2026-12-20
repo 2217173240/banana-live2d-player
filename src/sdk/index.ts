@@ -38,6 +38,20 @@ export {
   type PartSide,
 } from '../engine/rigRoles.ts';
 export { resolveCanvasPixelCoords, type CanvasRectLike } from '../engine/canvasCoords.ts';
+export {
+  applyGripOffsetInPlace,
+  applyRigidGripOffsetInPlace,
+  applySimilarityGripFromRestInPlace,
+  deformPendantRestInPlace,
+  evalPendantSwingAngle,
+  resolveEffectiveGripMode,
+} from '../engine/gripBinding.ts';
+export {
+  resolvePartZAnchors,
+  Z_ANCHOR_SEMANTIC_TOKENS,
+  type ZAnchorPartLike,
+  type ZAnchorSemanticToken,
+} from '../engine/zAnchor.ts';
 export { computeMouthScaleX, computePoutBlend, MouthDetail } from '../engine/fineMouth.ts';
 export {
   MOUTH_PROFILE_RANGES,
@@ -75,7 +89,9 @@ export {
   type PartAngleFade,
   type PartDrape,
   type PartGrip,
+  type PartGripMode,
   type PartRect,
+  type PartZAnchor,
   type PhysicsConfig,
   type PhysicsExternalForce,
   type RenderOptions,
