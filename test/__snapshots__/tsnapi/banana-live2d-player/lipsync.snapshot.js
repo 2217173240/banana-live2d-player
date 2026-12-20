@@ -4,28 +4,73 @@
 // #region Classes
 export class AudioLipSyncAnalyzer {
   ctx
+  sourceNode
   analyser
   stream
   data
+  freqDb
+  freqMag
+  formantScratch
+  formantTracker
+  frameScratch
+  envVol
   smoothVol
+  smoothForm
+  smoothFunnel
+  smoothPucker
+  holdTimer
+  noiseFloor
+  noiseWindowSec
+  noiseWindowMin
+  prevNoiseWindowMin
   sessionSeq
+  resumeToken
+  resumeInFlight
+  lastResumeAttemptMs
+  cancelResumeWait
+  removeGestureUnlock
+  audioContextCtor
+  getUserMediaImpl
+  audioResumeTimeoutMs
+  resumeRetryCooldownMs
+  constructor(_) {}
+  resolveAudioContextCtor() {}
+  triggerContextResume(_) {}
+  detachGestureUnlock() {}
+  attachGestureUnlock(_, _) {}
+  waitForResume(_, _) {}
   async start(_) {}
   isRunning() {}
   stop() {}
-  getMouthOpen() {}
+  getMouthOpen(_) {}
+  getMouthStateInto(_, _) {}
 }
 // #endregion
 
 // #region Functions
 export function alignTimelineToAudio(_, _) {}
+export function analyserSmoothingTauSec(_) {}
 export function analyzeAudioBuffer(_, _) {}
+export function applyAudioLipSyncToParams(_, _) {}
 export async function buildVisemeTimeline(_, _) {}
 export function buildVisemeTimelineSync(_, _) {}
 export function concatTimelines(_) {}
-export function extractLiveFormantCues(_, _) {}
+export function createAudioLipSyncFrame() {}
+export function createLiveFormantCues() {}
+export function createLiveFormantTracker() {}
+export function extractLiveFormantCues(_, _, _) {}
+export function extractLiveFormantCuesInto(_, _, _, _, _) {}
 export function findSegmentAt(_, _) {}
 export function findSegmentByChar(_, _) {}
 export function hasAudibleEnergy(_, _) {}
 export function sampleAudioFrame(_, _) {}
 export function scaleTimeline(_, _) {}
+export function smoothSpectrumDbInPlace(_, _, _, _) {}
+export function spectrumBinsThroughHz(_, _, _) {}
+// #endregion
+
+// #region Variables
+export var AUDIO_LIPSYNC_RESUME_RETRY_COOLDOWN_MS /* const */
+export var AUDIO_LIPSYNC_RESUME_TIMEOUT_MS /* const */
+export var LIVE_FORMANT_MAX_HZ /* const */
 // #endregion
