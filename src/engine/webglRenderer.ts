@@ -5712,20 +5712,18 @@ export class Live2DWebGLRenderer {
       this.cachedVao = targetVao;
     }
 
-    if (mode !== 1) {
-      if (this.cachedTexUnit !== 0) {
-        gl.activeTexture(gl.TEXTURE0);
-        this.cachedTexUnit = 0;
-      }
-      if (this.cachedBoundTexture !== part.texture) {
-        gl.bindTexture(gl.TEXTURE_2D, part.texture);
-        this.cachedBoundTexture = part.texture;
-        this.sampling.use(gl, part.sampling);
-      }
-      if (!this.cachedTexUniformBound) {
-        gl.uniform1i(this.uTex, 0);
-        this.cachedTexUniformBound = true;
-      }
+    if (this.cachedTexUnit !== 0) {
+      gl.activeTexture(gl.TEXTURE0);
+      this.cachedTexUnit = 0;
+    }
+    if (this.cachedBoundTexture !== part.texture) {
+      gl.bindTexture(gl.TEXTURE_2D, part.texture);
+      this.cachedBoundTexture = part.texture;
+      this.sampling.use(gl, part.sampling);
+    }
+    if (!this.cachedTexUniformBound) {
+      gl.uniform1i(this.uTex, 0);
+      this.cachedTexUniformBound = true;
     }
 
     if (this.cachedOffsetX !== offsetX || this.cachedOffsetY !== offsetY) {
