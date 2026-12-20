@@ -269,6 +269,7 @@ export declare class Live2DWebGLRenderer {
   private parts;
   private partMap;
   private layers;
+  private deferredMouthParts;
   private readonly fringeFrame;
   private readonly tongue;
   private readonly fine;
@@ -301,6 +302,7 @@ export declare class Live2DWebGLRenderer {
   private skirtWarpDy;
   private warpOut;
   private readonly xy;
+  private readonly roundedVowelScratch;
   private tmpX;
   private tmpY;
   private lastRotRad;
@@ -373,7 +375,12 @@ export declare class Live2DWebGLRenderer {
   private readonly lidL;
   private readonly lidR;
   private fMouthLine;
+  private fPoutAlpha;
   private fPoutBlend;
+  private fMouthFallbackWeight;
+  private fSingleTopologyRoundness;
+  private fAngleXDeg;
+  private fAngleYDeg;
   private fOpenAlpha;
   private fClosedMouthAlpha;
   private fMouthScaleX;
@@ -381,12 +388,10 @@ export declare class Live2DWebGLRenderer {
   private fMouthShiftX;
   private mouthProfile;
   private fTeethHingeV;
-  private fJawActive;
-  private fJawDropPx;
-  private fJawPivotY;
-  private fJawSpanY;
+  private fJawMesh;
   private fJawCenterX;
-  private fJawInvWidth;
+  private fJawDropPx;
+  private fJawMeshDeltaPx;
   private fTailTravelActive;
   private fPendantSwing;
   private fTimeSec;
@@ -522,6 +527,7 @@ export declare class Live2DWebGLRenderer {
   private lidCache;
   private mouthShapeInPlace;
   private keepMouthLineInPlace;
+  private prepareMouthLine;
   private lidYAt;
   private lidOutside;
   private lidAcross;
@@ -529,6 +535,7 @@ export declare class Live2DWebGLRenderer {
   private lidInnerSide;
   private shutLineY;
   private lidEdges;
+  private jawDeltaY;
   private faceRestToLiveInPlace;
   private eyeEndsFor;
   private faceProfileFor;
@@ -557,6 +564,8 @@ export declare class Live2DWebGLRenderer {
   private globeWeights;
   private applyHairTransformInPlace;
   private applyNeckDeformInPlace;
+  private readonly canClipPout;
+  private preparePout;
   private prepareFrameKinematics;
   private readonly gripTarget;
   private readonly gripSelf;
@@ -564,6 +573,7 @@ export declare class Live2DWebGLRenderer {
   private applyGlue;
   getGluePairs(_: string): readonly number[] | null;
   private applyGripBindings;
+  private guardJaw;
   private deformPart;
   private beginMask;
   private bindMask;

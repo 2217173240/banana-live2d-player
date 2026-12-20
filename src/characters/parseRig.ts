@@ -2248,7 +2248,7 @@ export function parseRigManifest(
     const rx = raw.headRange.x === undefined ? 1 : asNumber(raw.headRange.x, 'headRange.x');
     const ry = raw.headRange.y === undefined ? 1 : asNumber(raw.headRange.y, 'headRange.y');
     const rz = raw.headRange.z === undefined ? 1 : asNumber(raw.headRange.z, 'headRange.z');
-    if (rx <= 0.1 || rx > 1.5 || ry <= 0.1 || ry > 1.5 || rz <= 0.1 || rz > 1.5) {
+    if (rx < 0.1 || rx > 1.5 || ry < 0.1 || ry > 1.5 || rz < 0.1 || rz > 1.5) {
       throw new Error('Invalid headRange scale values in rig.json (expected 0.1..1.5)');
     }
     headRange = { x: rx, y: ry, z: rz };
@@ -2727,7 +2727,7 @@ export function parseRigManifest(
     headPivot.join(','),
     ...(faceTurn ? [JSON.stringify(faceTurn)] : []),
     ...(headRange ? [JSON.stringify(headRange)] : []),
-    ...(jawMesh ? [JSON.stringify(jawMesh)] : []),
+    ...(jawMesh ? [JSON.stringify(jawMesh), String(mouthCenter[0])] : []),
     ...(mouth ? [`:mp(${fingerprintMouthProfile(mouth)})`] : []),
     neckPivot.join(','),
     bust

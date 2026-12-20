@@ -116,6 +116,7 @@ export class Live2DWebGLRenderer {
   parts
   partMap
   layers
+  deferredMouthParts
   fringeFrame
   tongue
   fine
@@ -148,6 +149,7 @@ export class Live2DWebGLRenderer {
   skirtWarpDy
   warpOut
   xy
+  roundedVowelScratch
   tmpX
   tmpY
   lastRotRad
@@ -220,7 +222,12 @@ export class Live2DWebGLRenderer {
   lidL
   lidR
   fMouthLine
+  fPoutAlpha
   fPoutBlend
+  fMouthFallbackWeight
+  fSingleTopologyRoundness
+  fAngleXDeg
+  fAngleYDeg
   fOpenAlpha
   fClosedMouthAlpha
   fMouthScaleX
@@ -228,12 +235,10 @@ export class Live2DWebGLRenderer {
   fMouthShiftX
   mouthProfile
   fTeethHingeV
-  fJawActive
-  fJawDropPx
-  fJawPivotY
-  fJawSpanY
+  fJawMesh
   fJawCenterX
-  fJawInvWidth
+  fJawDropPx
+  fJawMeshDeltaPx
   fTailTravelActive
   fPendantSwing
   fTimeSec
@@ -363,6 +368,7 @@ export class Live2DWebGLRenderer {
   lidCache
   mouthShapeInPlace(_, _, _, _, _, _) {}
   keepMouthLineInPlace(_, _, _, _, _, _) {}
+  prepareMouthLine(_, _, _) {}
   lidYAt(_, _, _) {}
   lidOutside(_, _) {}
   lidAcross(_, _) {}
@@ -370,6 +376,7 @@ export class Live2DWebGLRenderer {
   lidInnerSide(_) {}
   shutLineY(_, _, _) {}
   lidEdges(_) {}
+  jawDeltaY(_, _, _) {}
   faceRestToLiveInPlace(_, _) {}
   eyeEndsFor() {}
   faceProfileFor(_) {}
@@ -398,6 +405,8 @@ export class Live2DWebGLRenderer {
   globeWeights(_) {}
   applyHairTransformInPlace(_, _, _, _, _, _) {}
   applyNeckDeformInPlace(_, _) {}
+  canClipPout
+  preparePout(_) {}
   prepareFrameKinematics(_, _, _, _, _) {}
   gripTarget
   gripSelf
@@ -405,7 +414,8 @@ export class Live2DWebGLRenderer {
   applyGlue(_) {}
   getGluePairs(_) {}
   applyGripBindings() {}
-  deformPart(_, _, _) {}
+  guardJaw(_, _, _) {}
+  deformPart(_, _, _, _) {}
   beginMask(_, _) {}
   bindMask(_) {}
   endClip() {}
