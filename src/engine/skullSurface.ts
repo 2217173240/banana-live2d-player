@@ -302,6 +302,8 @@ export class SkullSurface {
   active = false;
   x = 0;
   y = 0;
+  edgeL = 0;
+  edgeR = 0;
   private cx = 0;
   private cy = 0;
   private c = 1;
@@ -554,13 +556,26 @@ export class SkullSurface {
     );
   }
 
-  /** Front-view outline edges at height v. */
-  edgesAt(v: number): [number, number] {
+  /** Front-view outline edges at height v (writes into edgeL/edgeR and optional out without allocation). */
+  evalEdgesAt(v: number, out?: [number, number] | Float32Array): void {
     const p = this.profile!;
     const t = Math.max(0, Math.min(p.L.length - 1, (v - p.v0) / p.step));
     const i = Math.min(p.L.length - 2, Math.floor(t)),
       f = t - i;
-    return [p.L[i] + (p.L[i + 1] - p.L[i]) * f, p.R[i] + (p.R[i + 1] - p.R[i]) * f];
+    const l = p.L[i] + (p.L[i + 1] - p.L[i]) * f;
+    const r = p.R[i] + (p.R[i + 1] - p.R[i]) * f;
+    this.edgeL = l;
+    this.edgeR = r;
+    if (out) {
+      out[0] = l;
+      out[1] = r;
+    }
+  }
+
+  /** Front-view outline edges at height v. */
+  edgesAt(v: number): [number, number] {
+    this.evalEdgesAt(v);
+    return [this.edgeL, this.edgeR];
   }
 
   prepare(m: RigManifest, span: number, yaw: number, pitch: number): void {
@@ -647,7 +662,8 @@ export class SkullSurface {
   jawCorner(out: Float32Array): boolean {
     const jaw = this.placing?.jaw;
     if (!jaw?.hair || !this.jaw.in || !this.profile) return false;
-    const u = this.edgesAt(jaw.corner)[this.yaw < 0 ? 1 : 0];
+    this.evalEdgesAt(jaw.corner);
+    const u = this.yaw < 0 ? this.edgeR : this.edgeL;
     out[0] = this.cx + (u * this.c - jaw.corner * this.s) * this.size;
     out[1] = this.cy + (u * this.s + jaw.corner * this.c) * this.size;
     return true;
@@ -690,7 +706,9 @@ export class SkullSurface {
     if (!shell && p && this.yaw && (faceRole || role === Role.EAR)) {
       // Rotation alone slides a front-view face sideways. Reshape its outline row by
       // row into the turned silhouette and carry the interior along with each edge.
-      const [l0, r0] = this.edgesAt(v);
+      this.evalEdgesAt(v);
+      const l0 = this.edgeL,
+        r0 = this.edgeR;
       const f = (v - p.top) / (p.bot - p.top);
       const yaw = this.yaw,
         w = p.width * Math.sign(yaw);
@@ -761,8 +779,8 @@ export class SkullSurface {
       const along =
         v < jaw.corner ? (jaw.corner - v) / this.jaw.above : (v - jaw.corner) / jaw.below;
       if (along < 1) {
-        const [l, r] = this.edgesAt(v);
-        const inside = Math.max(0, this.yaw < 0 ? r - u : u - l);
+        this.evalEdgesAt(v);
+        const inside = Math.max(0, this.yaw < 0 ? this.edgeR - u : u - this.edgeL);
         const w = (1 - this.smooth(along)) * (1 - this.smooth(inside / jaw.across));
         du += this.jaw.in * w;
         dv -= Math.abs(this.jaw.in) * jaw.lift * w;
@@ -838,12 +856,12 @@ export class SkullSurface {
   /** Where the face's outline on the far side of the turn stands at live height v (span units). */
   private farEdgeAt(v: number): number {
     const p = this.profile!,
-      yaw = this.yaw,
-      k = yaw > 0 ? 1 : 0;
+      yaw = this.yaw;
     let row = v,
       at = 0;
     for (let i = 0; i < 4; i++) {
-      const e = this.edgesAt(row)[k];
+      this.evalEdgesAt(row);
+      const e = yaw > 0 ? this.edgeR : this.edgeL;
       if (this.solid?.faceDepth) {
         this.projectShell(e, row, this.solid);
         at = e + this.du;

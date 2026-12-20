@@ -150,6 +150,9 @@ export class Live2DWebGLRenderer {
   xy
   tmpX
   tmpY
+  lastRotRad
+  lastRotCos
+  lastRotSin
   lastParams
   lastParamsValid
   lastTurnOn
@@ -265,6 +268,7 @@ export class Live2DWebGLRenderer {
   uFaceEdge
   uFaceRows
   faceEdgeData
+  faceEdgeProfile
   noseRest
   facePass
   uMode
@@ -347,6 +351,7 @@ export class Live2DWebGLRenderer {
   shouldDeformFrame(_) {}
   gazeTravelFor(_) {}
   rotate2DInPlace(_, _, _, _, _) {}
+  rotate2DCosSinInPlace(_, _, _, _, _, _) {}
   applyBustFieldInPlace(_, _) {}
   evalBodyPointInPlace(_, _, _, _, _) {}
   applyHeadTransformInPlace(_, _, _, _, _, _) {}

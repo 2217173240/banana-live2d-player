@@ -78,10 +78,15 @@ export class WebcamFaceTracker {
   running
   sessionSeq
   lastVideoTime
+  discardedThrough
   videoFrameSeq
   lastVideoFrameSeq
+  discardedFrameSeq
   videoFrameVideo
   videoFrameCallbackId
+  visibilityDoc
+  trackEndedCleanups
+  pendingCalibration
   lastDetectTimestampMs
   lastStepMs
   frameCounter
@@ -96,9 +101,17 @@ export class WebcamFaceTracker {
   hasPoseSample
   posZAutoSeeded
   constructor(_) {}
+  async initLandmarker(_) {}
   async start(_, _, _) {}
   async attachVideo(_) {}
+  clearFrameHistory() {}
+  discardCachedFrame() {}
+  calibrateOnNextPose(_) {}
   stop() {}
+  dispose() {}
+  handleVisibilityChange
+  attachVisibilityListener(_) {}
+  detachVisibilityListener() {}
   clearVideoFrameWatcher() {}
   resetVideoFrameDedupe() {}
   startVideoFrameWatcher(_) {}

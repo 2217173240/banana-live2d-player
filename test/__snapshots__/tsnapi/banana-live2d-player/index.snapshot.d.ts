@@ -303,6 +303,9 @@ export declare class Live2DWebGLRenderer {
   private readonly xy;
   private tmpX;
   private tmpY;
+  private lastRotRad;
+  private lastRotCos;
+  private lastRotSin;
   private lastParams;
   private lastParamsValid;
   private lastTurnOn;
@@ -418,6 +421,7 @@ export declare class Live2DWebGLRenderer {
   private uFaceEdge;
   private uFaceRows;
   private readonly faceEdgeData;
+  private faceEdgeProfile;
   private noseRest;
   private facePass;
   private uMode;
@@ -506,6 +510,7 @@ export declare class Live2DWebGLRenderer {
   private shouldDeformFrame;
   private gazeTravelFor;
   private rotate2DInPlace;
+  private rotate2DCosSinInPlace;
   private applyBustFieldInPlace;
   private evalBodyPointInPlace;
   private applyHeadTransformInPlace;
