@@ -242,11 +242,15 @@ export declare class Live2DPhysicsEngine {
   private elapsed;
   private hairDampingScale;
   private hairImpulseScale;
+  private headRangeX;
+  private headRangeY;
+  private headRangeZ;
   private blinkTimer;
   private blinkPhase;
   private stageScratch;
   private outParams;
   setHairTuning(_: HairPhysicsTuning | undefined): void;
+  setHeadRange(_: RigHeadRangeConfig | undefined): void;
   setChains(_: readonly PhysicsChainSpec[] | null | undefined, _?: number | null): void;
   private clearSteps;
   reset(): void;

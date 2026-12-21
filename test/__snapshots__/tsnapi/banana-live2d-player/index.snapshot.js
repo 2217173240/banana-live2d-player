@@ -89,11 +89,15 @@ export class Live2DPhysicsEngine {
   elapsed
   hairDampingScale
   hairImpulseScale
+  headRangeX
+  headRangeY
+  headRangeZ
   blinkTimer
   blinkPhase
   stageScratch
   outParams
   setHairTuning(_) {}
+  setHeadRange(_) {}
   setChains(_, _) {}
   clearSteps() {}
   reset() {}

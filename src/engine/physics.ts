@@ -12,7 +12,7 @@ import {
   type PhysicsChainSpec,
   type PhysicsSignal,
 } from './physicsChains.ts';
-import type { HairPhysicsTuning } from '../characters/types.ts';
+import type { HairPhysicsTuning, RigHeadRangeConfig } from '../characters/types.ts';
 
 /**
  * Secondary-Motion Physics Engine
@@ -96,6 +96,9 @@ export class Live2DPhysicsEngine {
   private elapsed = 0;
   private hairDampingScale = 1;
   private hairImpulseScale = 1;
+  private headRangeX = 1;
+  private headRangeY = 1;
+  private headRangeZ = 1;
   private blinkTimer = 2.4;
   private blinkPhase = -1;
   private stageScratch = new Float32Array(4);
@@ -110,6 +113,19 @@ export class Live2DPhysicsEngine {
     const i = tuning && Number.isFinite(tuning.impulse) ? tuning.impulse : 1;
     this.hairDampingScale = Math.max(0.05, Math.min(4, d));
     this.hairImpulseScale = Math.max(0, Math.min(2, i));
+  }
+
+  /**
+   * Per-rig head-angle range multiplier from `rig.json` `headRange`, keeping secondary physics
+   * proportional to the renderer's effective head motion. Pass undefined to reset to 1.
+   */
+  public setHeadRange(range: RigHeadRangeConfig | undefined): void {
+    const rx = range && Number.isFinite(range.x) ? range.x : 1;
+    const ry = range && Number.isFinite(range.y) ? range.y : 1;
+    const rz = range && Number.isFinite(range.z) ? range.z : 1;
+    this.headRangeX = Math.max(0.1, Math.min(1.5, rx));
+    this.headRangeY = Math.max(0.1, Math.min(1.5, ry));
+    this.headRangeZ = Math.max(0.1, Math.min(1.5, rz));
   }
 
   /**
@@ -285,8 +301,10 @@ export class Live2DPhysicsEngine {
       this.prevBreath = out.ParamBreath;
       this.prevInitialized = true;
     }
-    const vx = (out.ParamAngleX - this.prevAngleX) / dt;
-    const vy = (out.ParamAngleY - this.prevAngleY) / dt;
+    const dAngleX = out.ParamAngleX - this.prevAngleX;
+    const dAngleY = out.ParamAngleY - this.prevAngleY;
+    const vx = (this.headRangeX === 1 ? dAngleX : dAngleX * this.headRangeX) / dt;
+    const vy = (this.headRangeY === 1 ? dAngleY : dAngleY * this.headRangeY) / dt;
     const vbx = (out.ParamBodyAngleX - this.prevBodyX) / dt;
     const vbz = (out.ParamBodyAngleZ - this.prevBodyZ) / dt;
     // How fast the body is shifting on each axis. Capped, so one bad tracker frame cannot throw the chest.
@@ -347,9 +365,19 @@ export class Live2DPhysicsEngine {
         if (t.signal) {
           target += signals[t.signal] * t.weight;
         } else {
-          const v = params[t.param!];
-          const c = t.center ?? physicsParamCenter(t.param!);
-          target += ((Number.isFinite(v) ? v - c : 0) / physicsParamRange(t.param!)) * t.weight;
+          const pId = t.param!;
+          const v = params[pId];
+          const c = t.center ?? physicsParamCenter(pId);
+          const scale =
+            pId === 'ParamAngleX'
+              ? this.headRangeX
+              : pId === 'ParamAngleY'
+                ? this.headRangeY
+                : pId === 'ParamAngleZ'
+                  ? this.headRangeZ
+                  : 1;
+          const delta = Number.isFinite(v) ? v - c : 0;
+          target += ((scale === 1 ? delta : delta * scale) / physicsParamRange(pId)) * t.weight;
         }
       }
       let impulse = 0;
@@ -358,10 +386,20 @@ export class Live2DPhysicsEngine {
           impulse += signals[t.signal] * t.weight;
           continue;
         }
-        const v = params[t.param!];
+        const pId = t.param!;
+        const v = params[pId];
         const cur = Number.isFinite(v) ? v : 0;
-        const before = prev[t.param!] ?? cur;
-        let speed = (cur - before) / dt / physicsParamRange(t.param!);
+        const before = prev[pId] ?? cur;
+        const scale =
+          pId === 'ParamAngleX'
+            ? this.headRangeX
+            : pId === 'ParamAngleY'
+              ? this.headRangeY
+              : pId === 'ParamAngleZ'
+                ? this.headRangeZ
+                : 1;
+        const delta = cur - before;
+        let speed = (scale === 1 ? delta : delta * scale) / dt / physicsParamRange(pId);
         if (t.clamp !== undefined) speed = Math.max(-t.clamp, Math.min(t.clamp, speed));
         if (t.abs) speed = Math.abs(speed);
         impulse += speed * t.weight;

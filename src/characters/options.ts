@@ -73,6 +73,11 @@ export function refineRender(
     if (cheekCurve < 0.5 || cheekCurve > 4)
       throw new Error(`Expected cheekCurve between 0.5 and 4 in ${sourcePath}`);
   }
+  let hairHang: number | undefined;
+  if (render.hairHang !== undefined) {
+    hairHang = asNumber(render.hairHang, `${sourcePath}.render.hairHang`);
+    if (hairHang < 0 || hairHang > 1) throw new Error(`Invalid hairHang in ${sourcePath}`);
+  }
   const fringeSoft =
     render.bangsShadow.soft === undefined
       ? undefined
@@ -191,6 +196,7 @@ export function refineRender(
     ...garments,
     ...(sampling ? { sampling } : {}),
     ...(cheekCurve !== undefined ? { cheekCurve } : {}),
+    ...(hairHang !== undefined ? { hairHang } : {}),
     ...(sideHairThrough !== undefined ? { sideHairThrough } : {}),
   };
 }

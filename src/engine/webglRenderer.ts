@@ -3006,7 +3006,7 @@ export class Live2DWebGLRenderer {
     if (!this.hangSpan) return;
     // Long lengths hang down; the portion attached to the skull stays rigid.
     const below = Math.max(0, restY - this.fNeckBase0Y);
-    const hang = this.renderConfig.hairHang;
+    const hang = this.manifest?.hairHang ?? this.renderConfig.hairHang;
     if (hang === undefined) {
       const weight = Math.min(1, below / (2 * this.hangSpan));
       this.tmpX += below * this.fSinHeadRoll * weight * 0.58;
@@ -3057,7 +3057,7 @@ export class Live2DWebGLRenderer {
       this.tmpX += clearance * this.fCosHeadRoll;
       this.tmpY += clearance * this.fSinHeadRoll;
       if (this.tuck.on) this.tuckHairInPlace();
-      this.relaxHairInPlace(by0);
+      this.relaxHairInPlace(by0, bx0);
       return;
     }
     // The roots ride the head; the swing builds through the middle of the hair to its ends. The
@@ -3086,14 +3086,14 @@ export class Live2DWebGLRenderer {
     const rootW = hairRootWeight(anchors.hairRoots, by0, t);
     if (!this.skull.active || !anchors.hasBangsBounds) {
       this.applyHairTransformInPlace(hx, hy, rootW, ...SIDE_HAIR_DEPTH);
-      this.relaxHairInPlace(by0);
+      this.relaxHairInPlace(by0, bx0);
       return;
     }
     const pin = this.renderConfig.hairRootPin;
     if (this.skull.solid) {
       this.placeOnCrown(hx, hy, bx0, by0, stiffAt, partId);
       if (this.poseSpan) this.clearEyesInPlace(bx0, by0, beside, 0, wide);
-      this.relaxHairInPlace(by0);
+      this.relaxHairInPlace(by0, bx0);
       return;
     }
     // Straight strands on the arc-face turn. Above the fringe's tips each point moves by a
@@ -3167,7 +3167,7 @@ export class Live2DWebGLRenderer {
       this.tmpX -= STRAND_GROUP_LAG * this.poseSpan * this.fAx * lag * Math.min(1, k);
     }
     if (this.poseSpan) this.clearEyesInPlace(bx0, by0, beside, fringe ? Math.min(1, k) : 0, wide);
-    this.relaxHairInPlace(by0);
+    this.relaxHairInPlace(by0, bx0);
   }
 
   /**
@@ -3704,11 +3704,11 @@ export class Live2DWebGLRenderer {
     );
   };
 
-  private preparePout(p: ParamValues): void {
+  private preparePout(_p: ParamValues): void {
     const coverage = mouthPoutCoverage(
       this.layers.pout,
-      p.ParamAngleX,
-      p.ParamAngleY,
+      this.fAngleXDeg,
+      this.fAngleYDeg,
       this.fTurnOn,
       this.canClipPout
     );
@@ -3893,8 +3893,9 @@ export class Live2DWebGLRenderer {
       )
     );
     this.poseSpan = manifest.faceTurn ? eyeSpan : 0;
+    const hangCfg = manifest.hairHang ?? this.renderConfig.hairHang;
     // Long hair hangs on any rig that asks for it, face-turn config or not.
-    this.hangSpan = this.poseSpan || (this.renderConfig.hairHang !== undefined ? eyeSpan : 0);
+    this.hangSpan = this.poseSpan || (hangCfg !== undefined ? eyeSpan : 0);
     // Leave room for tracking sources that already drive the body channels.
     this.neckJoin = manifest.faceTurn?.neckJoin;
     this.skull.prepare(manifest, this.poseSpan, this.fTurnX, this.fTurnY);
@@ -3917,7 +3918,8 @@ export class Live2DWebGLRenderer {
       (1 - 0.65 * Math.min(1, Math.abs(this.fBy))) *
       (this.renderConfig.shoulderLift ?? 1);
     // The face slides toward the turn on its own; the shoulders stay where they are.
-    this.skull.pivotU = this.poseSpan ? 0.075 * this.fTurnX : 0;
+    const clampedTurnX = Math.max(-1, Math.min(1, this.fTurnX));
+    this.skull.pivotU = this.poseSpan ? 0.075 * clampedTurnX : 0;
     this.shoulderSlope = this.fAzRad * 0.135 * (1 - Math.min(1, Math.abs(this.fBzRad) * 4));
 
     // 1. Live Neck Base & Body Roll
@@ -3936,18 +3938,19 @@ export class Live2DWebGLRenderer {
 
     // 2. Live Head Joint at top of neck (0.00px disconnect!)
     this.fNeckRoll = this.fAzRad * 0.32;
-    this.fNeckFollowX = this.fAx * (this.skull.active ? this.poseSpan * 0.035 : 6.5);
-    this.skull.neckU = this.poseSpan ? this.fNeckFollowX / this.poseSpan : 0;
+    this.fNeckFollowX = this.skull.active
+      ? Math.max(-1, Math.min(1, this.fAx)) * this.poseSpan * 0.035
+      : this.fAx * 6.5;
     const neckUp = manifest.faceTurn?.shape?.neckUp ?? 0;
     const neckLenScale =
       1 + this.fAy * (this.skull.active ? 0.08 : 0.14) + neckUp * Math.max(0, this.fAy);
     const neckVecX = this.fHeadBase0X - this.fNeckBase0X + this.fNeckFollowX;
     const neckVecY = (this.fHeadBase0Y - this.fNeckBase0Y) * neckLenScale;
     // Looking up lifts the shoulders and lengthens the neck; both raise the head's pivot.
-    this.skull.neckV = this.poseSpan
-      ? ((this.fHeadBase0Y - this.fNeckBase0Y) * (neckLenScale - 1) - this.shoulderLift) /
-        this.poseSpan
-      : 0;
+    this.skull.setNeckShift(
+      this.fNeckFollowX,
+      (this.fHeadBase0Y - this.fNeckBase0Y) * (neckLenScale - 1) - this.shoulderLift
+    );
     this.rotate2DInPlace(
       this.fLiveNeckBaseX + neckVecX,
       this.fLiveNeckBaseY + neckVecY,
@@ -4027,8 +4030,9 @@ export class Live2DWebGLRenderer {
       this.fSmileClosedR
     );
 
-    this.fAngleXDeg = p.ParamAngleX;
-    this.fAngleYDeg = p.ParamAngleY;
+    const scaleAngleDeg = hr && this.head9AxisDeformers.length === 0;
+    this.fAngleXDeg = scaleAngleDeg ? p.ParamAngleX * hr.x : p.ParamAngleX;
+    this.fAngleYDeg = scaleAngleDeg ? p.ParamAngleY * hr.y : p.ParamAngleY;
     const openT = computeMouthOpenAlpha(this.fMouthOpen);
     this.fOpenAlpha = openT;
     this.fClosedMouthAlpha = 1 - openT;
@@ -4611,8 +4615,8 @@ export class Live2DWebGLRenderer {
       // With the head deformers switched off nothing turns the art, so the part stays as at rest.
       opacity *= angleFade(
         part.meta.angleOpacity,
-        this.fTurnOn ? p.ParamAngleX : 0,
-        this.fTurnOn ? p.ParamAngleY : 0
+        this.fTurnOn ? this.fAngleXDeg : 0,
+        this.fTurnOn ? this.fAngleYDeg : 0
       );
     }
 
@@ -5510,7 +5514,7 @@ export class Live2DWebGLRenderer {
               -0.32,
               0.04
             );
-            this.relaxHairInPlace(by0);
+            this.relaxHairInPlace(by0, bx0);
             x = this.tmpX;
             y = this.tmpY;
             break;
@@ -6061,7 +6065,7 @@ export class Live2DWebGLRenderer {
             const parallaxX = 0.76 + axFlat * sideSign * 0.12;
             const rootWeight = hairRootWeight(anchors.hairRoots, by0, hasSideParent ? gv : 0);
             this.applyHairTransformInPlace(this.tmpX, this.tmpY, rootWeight, parallaxX, 0.76, 0.05);
-            this.relaxHairInPlace(by0);
+            this.relaxHairInPlace(by0, bx0);
             x = this.tmpX;
             y = this.tmpY;
             break;
@@ -6369,7 +6373,11 @@ export class Live2DWebGLRenderer {
       const { eyeLCenter: l, eyeRCenter: r } = this.manifest;
       const b = part.meta.bounds,
         unit = this.poseSpan;
-      gl.uniform2f(this.uHeadAngles, this.fTurnX, this.fTurnY);
+      gl.uniform2f(
+        this.uHeadAngles,
+        Math.max(-1, Math.min(1, this.fTurnX)),
+        Math.max(-1, Math.min(1, this.fTurnY))
+      );
       gl.uniform3f(this.uFaceAxis, b.w / unit, b.h / unit, this.skull.eyeAngle);
       gl.uniform2f(
         this.uFaceOrigin,

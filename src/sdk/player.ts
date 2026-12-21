@@ -274,6 +274,7 @@ export class CuteRigPlayer {
     this.manifest = manifest;
     this.physics.setChains(manifest.physics, manifest.physicsFps);
     this.physics.setHairTuning(renderConfig?.hairPhysics);
+    this.physics.setHeadRange(manifest.headRange);
     this.physics.reset();
 
     const states: Record<string, { visible: boolean; opacity: number }> = {};
