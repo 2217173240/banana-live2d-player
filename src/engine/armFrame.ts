@@ -154,3 +154,28 @@ export function bindDrape(
   }
   return out;
 }
+
+/**
+ * Synthesizes smooth below-elbow drape weights for back-layer arm sleeves
+ * (`ARM_LIMB && isBackLayer && !meta.drape`) so loose cuffs hang naturally
+ * without requiring an authored drape map.
+ */
+export function buildAutoBackSleeveDrapeWeights(
+  basePositions: ArrayLike<number>,
+  bounds: { readonly y: number; readonly h: number },
+  armTopY: number,
+  armH: number
+): Float32Array {
+  const count = basePositions.length / 2;
+  const out = new Float32Array(count);
+  const bottomY = bounds.y + bounds.h;
+  const elbowY = Math.max(bounds.y + 0.22 * bounds.h, armTopY + 0.42 * armH);
+  const span = Math.max(1, bottomY - elbowY);
+  for (let i = 0; i < count; i++) {
+    const by0 = basePositions[2 * i + 1];
+    const raw = (by0 - elbowY) / span;
+    const t = raw <= 0 ? 0 : raw >= 1 ? 1 : raw;
+    out[i] = t * t * (3 - 2 * t);
+  }
+  return out;
+}

@@ -4,6 +4,7 @@ import {
   type Live2DPartMeta,
   type ParamId,
   type ParamValues,
+  type PartGrip,
   type PartRect,
   type RenderOptions,
   type RigManifest,
@@ -85,13 +86,16 @@ import {
 import {
   applyGripOffsetInPlace,
   applyRigidGripOffsetInPlace,
+  applyRigidSE2GripFromRestInPlace,
   applySimilarityGripFromRestInPlace,
+  applyTwoPointRigidSE2GripFromRestInPlace,
   deformPendantRestInPlace,
   evalPendantSwingAngle,
   gripAxisBreaks,
   resolveEffectiveGripMode,
   resolveGripOrder,
   sampleGridInto,
+  sampleGridRigidFrameInto,
   type GripGridMesh,
 } from './gripBinding.ts';
 import { buildStrands, type Strand } from './strandBend.ts';
@@ -149,6 +153,7 @@ import { gridOnlyReason } from './partMesh.ts';
 import { applyGlues, gluePairs, glueStrengthAt, type RigGlue } from './glue.ts';
 import {
   DEFAULT_ARM_SWING,
+  buildAutoBackSleeveDrapeWeights,
   easeOutward,
   outwardSwingLimit,
   sampleDrape,
@@ -350,12 +355,59 @@ const DEFAULT_RENDER_CONFIG: CharacterRenderConfig = {
   bangsShadow: { alpha: 0.2, offsetY: 11 },
 };
 
+type PropHandSlot = 'L' | 'R' | 'C';
+
+interface PropHandSlotRoot {
+  rootX: number;
+  rootY: number;
+}
+
+interface PropHandSlotSet {
+  L: PropHandSlotRoot | null;
+  R: PropHandSlotRoot | null;
+  C: PropHandSlotRoot | null;
+}
+
+function classifyPropHandSlot(
+  sideSign: number,
+  rootX: number,
+  headBase0X: number,
+  canvasWidth: number
+): PropHandSlot {
+  if (sideSign > 0) return 'L';
+  if (sideSign < 0) return 'R';
+  if (Math.abs(rootX - headBase0X) <= 0.15 * canvasWidth) return 'C';
+  return rootX < headBase0X ? 'R' : 'L';
+}
+
+function computePropHandSlotSet(
+  parts: readonly LoadedPart[],
+  headBase0X: number,
+  canvasWidth: number
+): PropHandSlotSet {
+  const slots: PropHandSlotSet = { L: null, R: null, C: null };
+  // Prefer visible ungripped PROP_HAND, then any visible PROP_HAND, then any PROP_HAND.
+  for (let pass = 0; pass < 3; pass++) {
+    for (const p of parts) {
+      if (p.role !== Role.PROP_HAND) continue;
+      if (pass === 0 && (!p.meta.visible || p.meta.grip !== undefined)) continue;
+      if (pass === 1 && !p.meta.visible) continue;
+      const slot = classifyPropHandSlot(p.sideSign, p.rootX, headBase0X, canvasWidth);
+      if (!slots[slot]) {
+        slots[slot] = { rootX: p.rootX, rootY: p.rootY };
+      }
+    }
+  }
+  return slots;
+}
+
 interface UnifiedRigAnchors {
   headBase0X: number;
   headBase0Y: number;
   neckBase0X: number;
   neckBase0Y: number;
   tailSpines: ReturnType<typeof computeTailSpineSet>;
+  propHandSlots: PropHandSlotSet;
   hasSkirtBounds: boolean;
   skirtX: number;
   skirtY: number;
@@ -785,6 +837,7 @@ function computeUnifiedAnchors(
   const neckBase0Y = manifest.neckPivot[1];
 
   const tailSpines = computeTailSpineSet(parts, partMap, W, H);
+  const propHandSlots = computePropHandSlotSet(parts, headBase0X, W);
   const skirt = computeUnifiedSkirtBounds(parts, partMap);
   const backHairCore = partMap.get('hair_back_core') ?? partMap.get('back_hair');
   const sideHairL = partMap.get('hair_side_L');
@@ -840,6 +893,7 @@ function computeUnifiedAnchors(
     neckBase0X,
     neckBase0Y,
     tailSpines,
+    propHandSlots,
     ...skirt,
     hairRoots: hairRootBand(
       bangsExt ?? undefined,
@@ -1453,8 +1507,9 @@ export class Live2DWebGLRenderer {
     this.layout = rigLayout(this.parts, this.renderConfig);
     this.refreshClothAnchors();
     this.refreshAppendageAnchors();
+    this.refreshPropHandAnchors();
     this.hasVisibleAnimatedProp = entry.parts.some(
-      (p) => p.meta.visible && (p.role === Role.PROP_FLOAT || p.role === Role.PROP_HAND)
+      (p) => p.meta.visible && p.role === Role.PROP_FLOAT
     );
     this.lastParamsValid = false;
     this.lastTurnOn = false;
@@ -1989,7 +2044,11 @@ export class Live2DWebGLRenderer {
           isSkirtRibbon: meta.id.startsWith('skirt_ribbon_'),
           isBackLayer: meta.id.endsWith('_back'),
           hashPhase:
-            resolved.role === Role.TWINTAIL || leadLayers.has(meta.id) ? 0 : hashIdToPhase(meta.id),
+            resolved.role === Role.TWINTAIL ||
+            resolved.role === Role.PROP_HAND ||
+            leadLayers.has(meta.id)
+              ? 0
+              : hashIdToPhase(meta.id),
           rootX,
           rootY,
           texture: tex,
@@ -2020,7 +2079,7 @@ export class Live2DWebGLRenderer {
               !(drape && meta.strand))
               ? alphaMap()
               : null,
-          drapeWeights: fittings && meta.drape ? bindDrape(meta.drape, uvs) : null,
+          drapeWeights: meta.drape ? bindDrape(meta.drape, uvs) : null,
           mouthLine: null,
           globeW: null,
           strand: null,
@@ -2154,6 +2213,31 @@ export class Live2DWebGLRenderer {
     const hasIndependentPupilsL = newParts.some((p) => p.role === Role.EYE_PUPIL && p.sideSign > 0);
     const hasIndependentPupilsR = newParts.some((p) => p.role === Role.EYE_PUPIL && p.sideSign < 0);
     const anchors = computeUnifiedAnchors(manifest, newParts, newPartMap);
+    for (const p of newParts) {
+      if (p.role === Role.ARM_LIMB && p.isBackLayer && !p.meta.drape) {
+        const isLeftArm = p.sideSign >= 0;
+        const armTopY = isLeftArm
+          ? anchors.hasArmL
+            ? anchors.armLTopY
+            : p.meta.bounds.y
+          : anchors.hasArmR
+            ? anchors.armRTopY
+            : p.meta.bounds.y;
+        const armH = isLeftArm
+          ? anchors.hasArmL
+            ? anchors.armLH
+            : Math.max(1, p.meta.bounds.h)
+          : anchors.hasArmR
+            ? anchors.armRH
+            : Math.max(1, p.meta.bounds.h);
+        p.drapeWeights = buildAutoBackSleeveDrapeWeights(
+          p.basePositions,
+          p.meta.bounds,
+          armTopY,
+          armH
+        );
+      }
+    }
     const glues = (manifest.glue ?? [])
       .map((g) => buildGlue(g, newPartMap))
       .filter((g): g is LiveGlue => g !== null);
@@ -2288,6 +2372,19 @@ export class Live2DWebGLRenderer {
         ? resolveTuftFrame(part.rootX, part.rootY, part.meta.bounds)
         : null;
     }
+    if (
+      part.role === Role.WHALE_TAIL ||
+      part.role === Role.SKIRT_PLEATED ||
+      part.role === Role.CLOTH_SWAY
+    ) {
+      this.refreshClothAnchors();
+    }
+    if (part.role === Role.ARM_LIMB) {
+      this.refreshArmAnchorsAndDrape(part.sideSign);
+    }
+    if (part.role === Role.PROP_HAND) {
+      this.refreshPropHandAnchors();
+    }
     this.lastParamsValid = false;
     return true;
   }
@@ -2314,7 +2411,7 @@ export class Live2DWebGLRenderer {
     }
   }
 
-  /** Visibility changes the shared frame for layered cloth and split tails. */
+  /** Visibility or geometry changes the shared frame for layered cloth and split tails. */
   private refreshClothAnchors(): void {
     if (!this.anchors || !this.manifest) return;
     this.anchors.tailSpines = computeTailSpineSet(
@@ -2324,11 +2421,80 @@ export class Live2DWebGLRenderer {
       this.manifest.canvasHeight
     );
     Object.assign(this.anchors, computeUnifiedSkirtBounds(this.parts, this.partMap));
+    for (const p of this.parts) {
+      if (
+        p.role === Role.WHALE_TAIL ||
+        p.role === Role.SKIRT_PLEATED ||
+        p.role === Role.CLOTH_SWAY
+      ) {
+        p.needsDeform = true;
+      }
+    }
+  }
+
+  /** Visibility or geometry changes the shared lead pivot per ungripped hand-prop slot. */
+  private refreshPropHandAnchors(): void {
+    if (!this.anchors || !this.manifest) return;
+    this.anchors.propHandSlots = computePropHandSlotSet(
+      this.parts,
+      this.anchors.headBase0X,
+      this.manifest.canvasWidth
+    );
+    for (const p of this.parts) {
+      if (p.role === Role.PROP_HAND) p.needsDeform = true;
+    }
+  }
+
+  /** Recomputes unified arm anchors and auto-synthesized back-sleeve drape weights after arm geometry edits. */
+  private refreshArmAnchorsAndDrape(changedSideSign: number): void {
+    if (!this.anchors) return;
+    const armL = resolveArmAnchor(this.parts, this.partMap, 'L');
+    const armR = resolveArmAnchor(this.parts, this.partMap, 'R');
+    this.anchors.hasArmL = Boolean(armL);
+    this.anchors.armLRootX = armL ? armL.rootX : 0;
+    this.anchors.armLRootY = armL ? armL.rootY : 0;
+    this.anchors.armLTopY = armL ? armL.meta.bounds.y : 0;
+    this.anchors.armLH = armL ? Math.max(1, armL.meta.bounds.h) : 1;
+    this.anchors.hasArmR = Boolean(armR);
+    this.anchors.armRRootX = armR ? armR.rootX : 0;
+    this.anchors.armRRootY = armR ? armR.rootY : 0;
+    this.anchors.armRTopY = armR ? armR.meta.bounds.y : 0;
+    this.anchors.armRH = armR ? Math.max(1, armR.meta.bounds.h) : 1;
+    const isChangedLeft = changedSideSign >= 0;
+    for (const p of this.parts) {
+      if (p.role !== Role.ARM_LIMB) continue;
+      const isLeft = p.sideSign >= 0;
+      if (isLeft !== isChangedLeft) continue;
+      if (p.isBackLayer && !p.meta.drape) {
+        const armTopY = isLeft
+          ? this.anchors.hasArmL
+            ? this.anchors.armLTopY
+            : p.meta.bounds.y
+          : this.anchors.hasArmR
+            ? this.anchors.armRTopY
+            : p.meta.bounds.y;
+        const armH = isLeft
+          ? this.anchors.hasArmL
+            ? this.anchors.armLH
+            : Math.max(1, p.meta.bounds.h)
+          : this.anchors.hasArmR
+            ? this.anchors.armRH
+            : Math.max(1, p.meta.bounds.h);
+        p.drapeWeights = buildAutoBackSleeveDrapeWeights(
+          p.basePositions,
+          p.meta.bounds,
+          armTopY,
+          armH
+        );
+      }
+      p.needsDeform = true;
+    }
   }
 
   public updatePartState(partStates: Record<string, { visible: boolean; opacity: number }>): void {
     let refreshCloth = false;
     let refreshAppendages = false;
+    let refreshPropHand = false;
     let anyAnimProp = false;
     for (const p of this.parts) {
       const st = partStates[p.meta.id];
@@ -2345,6 +2511,7 @@ export class Live2DWebGLRenderer {
             refreshCloth = true;
           if (p.role === Role.TWINTAIL || p.role === Role.HEAD_FIN || p.role === Role.CAT_EAR)
             refreshAppendages = true;
+          if (p.role === Role.PROP_HAND) refreshPropHand = true;
           if (st.visible) p.needsDeform = true;
           else this.lastParamsValid = false;
         }
@@ -2360,7 +2527,7 @@ export class Live2DWebGLRenderer {
           this.lastParamsValid = false;
         }
       }
-      if (p.meta.visible && (p.role === Role.PROP_FLOAT || p.role === Role.PROP_HAND)) {
+      if (p.meta.visible && p.role === Role.PROP_FLOAT) {
         anyAnimProp = true;
       }
     }
@@ -2370,6 +2537,10 @@ export class Live2DWebGLRenderer {
     }
     if (refreshAppendages) {
       this.refreshAppendageAnchors();
+      this.lastParamsValid = false;
+    }
+    if (refreshPropHand) {
+      this.refreshPropHandAnchors();
       this.lastParamsValid = false;
     }
     this.hasVisibleAnimatedProp = anyAnimProp;
@@ -4334,6 +4505,7 @@ export class Live2DWebGLRenderer {
   private readonly gripTarget = new Float32Array(2);
   private readonly gripSelf = new Float32Array(2);
   private readonly gripTarget2 = new Float32Array(2);
+  private readonly gripFrame = new Float64Array(4);
 
   /**
    * Rig-declared grip bindings (`grip: { part, at }`): after every part has been deformed this
@@ -4363,78 +4535,156 @@ export class Live2DWebGLRenderer {
     return this.glues.find((g) => g.spec.id === glueId)?.pairs ?? null;
   }
 
+  private hasVisibleGripTarget(grip: Readonly<PartGrip>): boolean {
+    const t1 = this.partMap.get(grip.part);
+    if (t1 && t1.meta.visible) return true;
+    if (grip.at2 && grip.part2 && grip.part2 !== grip.part) {
+      const t2 = this.partMap.get(grip.part2);
+      if (t2 && t2.meta.visible) return true;
+    }
+    return false;
+  }
+
+  private applyOnePointRigidSE2Grip(
+    part: LoadedPart,
+    target: LoadedPart,
+    gx: number,
+    gy: number
+  ): void {
+    sampleGridRigidFrameInto(target.grid, gx, gy, this.gripFrame, this.gripTarget, this.gripSelf);
+    const scale =
+      this.bodyShift.active && this.bodyShift.lean !== 0
+        ? this.bodyShift.project(gx, gy, this.xy)
+        : 1;
+    applyRigidSE2GripFromRestInPlace(
+      part.deformedPositions,
+      part.basePositions,
+      gx,
+      gy,
+      this.gripFrame[0],
+      this.gripFrame[1],
+      this.gripFrame[2],
+      this.gripFrame[3],
+      scale
+    );
+  }
+
   private applyGripBindings(): void {
     for (let i = 0; i < this.gripParts.length; i++) {
       const part = this.gripParts[i];
       const grip = part.meta.grip;
       if (!grip || !part.meta.visible) continue;
       const target = this.partMap.get(grip.part);
-      if (!target || !target.meta.visible) continue;
+      const target1Visible = Boolean(target && target.meta.visible);
       const [gx, gy] = grip.at;
-      sampleGridInto(target.grid, gx, gy, this.gripTarget);
       const mode = resolveEffectiveGripMode(grip, part.role === Role.PENDANT);
       if (grip.at2) {
         const target2 = grip.part2 ? this.partMap.get(grip.part2) : target;
-        if (!target2 || !target2.meta.visible) continue;
-        sampleGridInto(target2.grid, grip.at2[0], grip.at2[1], this.gripTarget2);
-        applySimilarityGripFromRestInPlace(
-          part.deformedPositions,
-          part.basePositions,
-          gx,
-          gy,
-          grip.at2[0],
-          grip.at2[1],
-          this.gripTarget[0],
-          this.gripTarget[1],
-          this.gripTarget2[0],
-          this.gripTarget2[1]
-        );
-      } else if (mode === 'pendulum') {
-        deformPendantRestInPlace(
-          part.basePositions,
-          part.deformedPositions,
-          gx,
-          gy,
-          this.fPendantSwing
-        );
-        const scale =
-          this.bodyShift.active && this.bodyShift.lean !== 0
-            ? this.bodyShift.project(gx, gy, this.xy)
-            : 1;
-        if (scale !== 1) {
-          const def = part.deformedPositions;
-          const tx = this.gripTarget[0];
-          const ty = this.gripTarget[1];
-          for (let j = 0; j < def.length; j += 2) {
-            def[j] = tx + (def[j] - gx) * scale;
-            def[j + 1] = ty + (def[j + 1] - gy) * scale;
+        const target2Visible = Boolean(target2 && target2.meta.visible);
+        if (!target1Visible && !target2Visible) continue;
+        if (target1Visible && !target2Visible) {
+          // 1-hand visibility fallback: stay locked rigidly to the remaining visible target.
+          this.applyOnePointRigidSE2Grip(part, target!, gx, gy);
+        } else if (!target1Visible && target2Visible) {
+          this.applyOnePointRigidSE2Grip(part, target2!, grip.at2[0], grip.at2[1]);
+        } else {
+          sampleGridInto(target!.grid, gx, gy, this.gripTarget);
+          sampleGridInto(target2!.grid, grip.at2[0], grip.at2[1], this.gripTarget2);
+          if (
+            part.role === Role.PROP_HAND &&
+            grip.part2 !== undefined &&
+            grip.part2 !== grip.part
+          ) {
+            const m0x = (gx + grip.at2[0]) * 0.5;
+            const m0y = (gy + grip.at2[1]) * 0.5;
+            const scale =
+              this.bodyShift.active && this.bodyShift.lean !== 0
+                ? this.bodyShift.project(m0x, m0y, this.xy)
+                : 1;
+            applyTwoPointRigidSE2GripFromRestInPlace(
+              part.deformedPositions,
+              part.basePositions,
+              gx,
+              gy,
+              grip.at2[0],
+              grip.at2[1],
+              this.gripTarget[0],
+              this.gripTarget[1],
+              this.gripTarget2[0],
+              this.gripTarget2[1],
+              scale
+            );
+          } else {
+            applySimilarityGripFromRestInPlace(
+              part.deformedPositions,
+              part.basePositions,
+              gx,
+              gy,
+              grip.at2[0],
+              grip.at2[1],
+              this.gripTarget[0],
+              this.gripTarget[1],
+              this.gripTarget2[0],
+              this.gripTarget2[1]
+            );
+          }
+        }
+      } else {
+        if (!target1Visible) continue;
+        if (mode === 'pendulum') {
+          sampleGridInto(target!.grid, gx, gy, this.gripTarget);
+          deformPendantRestInPlace(
+            part.basePositions,
+            part.deformedPositions,
+            gx,
+            gy,
+            this.fPendantSwing
+          );
+          const scale =
+            this.bodyShift.active && this.bodyShift.lean !== 0
+              ? this.bodyShift.project(gx, gy, this.xy)
+              : 1;
+          if (scale !== 1) {
+            const def = part.deformedPositions;
+            const tx = this.gripTarget[0];
+            const ty = this.gripTarget[1];
+            for (let j = 0; j < def.length; j += 2) {
+              def[j] = tx + (def[j] - gx) * scale;
+              def[j + 1] = ty + (def[j + 1] - gy) * scale;
+            }
+          } else {
+            applyRigidGripOffsetInPlace(
+              part.deformedPositions,
+              this.gripTarget[0] - gx,
+              this.gripTarget[1] - gy
+            );
+          }
+        } else if (mode === 'rigid') {
+          if (part.role === Role.PENDANT) {
+            sampleGridInto(target!.grid, gx, gy, this.gripTarget);
+            sampleGridInto(part.grid, gx, gy, this.gripSelf);
+            applyRigidGripOffsetInPlace(
+              part.deformedPositions,
+              this.gripTarget[0] - this.gripSelf[0],
+              this.gripTarget[1] - this.gripSelf[1]
+            );
+          } else {
+            this.applyOnePointRigidSE2Grip(part, target!, gx, gy);
           }
         } else {
-          applyRigidGripOffsetInPlace(
+          sampleGridInto(target!.grid, gx, gy, this.gripTarget);
+          sampleGridInto(part.grid, gx, gy, this.gripSelf);
+          applyGripOffsetInPlace(
             part.deformedPositions,
-            this.gripTarget[0] - gx,
-            this.gripTarget[1] - gy
+            part.basePositions,
+            part.rootX,
+            part.rootY,
+            gx,
+            gy,
+            this.gripTarget[0] - this.gripSelf[0],
+            this.gripTarget[1] - this.gripSelf[1]
           );
         }
-      } else if (mode === 'rigid') {
-        sampleGridInto(part.grid, gx, gy, this.gripSelf);
-        applyRigidGripOffsetInPlace(
-          part.deformedPositions,
-          this.gripTarget[0] - this.gripSelf[0],
-          this.gripTarget[1] - this.gripSelf[1]
-        );
-      } else {
-        sampleGridInto(part.grid, gx, gy, this.gripSelf);
-        applyGripOffsetInPlace(
-          part.deformedPositions,
-          part.basePositions,
-          part.rootX,
-          part.rootY,
-          gx,
-          gy,
-          this.gripTarget[0] - this.gripSelf[0],
-          this.gripTarget[1] - this.gripSelf[1]
-        );
       }
       part.bufferDirty = true;
     }
@@ -4568,14 +4818,13 @@ export class Live2DWebGLRenderer {
     const skirtTurn = -p.ParamSkirtSway;
     const cheekPuff = this.fCheekPuff;
     const timeSec = this.fTimeSec;
+    const hasArmDrape = Boolean(part.meta.drape || part.drapeWeights);
     let drapeOffset = 0;
-    if (role === Role.ARM_LIMB && part.meta.drape) {
-      const idle = fittings
-        ? sleeveFlutter(timeSec, part.hashPhase)
-        : Math.sin(timeSec * 1.35 + part.hashPhase * 2.7) * 0.06 +
-          Math.sin(timeSec * 0.83 + 1.3) * 0.04;
+    if (role === Role.ARM_LIMB && hasArmDrape) {
+      const idle = sleeveFlutter(timeSec, part.hashPhase);
       const input = p.ParamRibbonSway * 0.8 + p.ParamSkirtSway * 0.35 + idle;
-      drapeOffset = (fittings ? drapeDrive(input) : input) * (part.meta.drape.amp ?? 30);
+      const amp = part.meta.drape ? (part.meta.drape.amp ?? 30) : 26;
+      drapeOffset = drapeDrive(input) * amp;
     }
 
     let opacity = part.meta.opacity;
@@ -4755,11 +5004,12 @@ export class Live2DWebGLRenderer {
       const param = isLeftArm ? p.ParamArmL : p.ParamArmR;
       const dir = isLeftArm ? -1 : 1;
       const sw = this.armSwing;
+      const followDamp = 1 - (part.meta.followBody ?? 0);
       armAngle =
         ((fittings ? sleeveBreath(breath) : (breath - 0.5) * 0.048) +
           param * (param > 0 ? sw.out : sw.in)) *
           dir +
-        skirtTurn * 0.058;
+        skirtTurn * 0.058 * followDamp;
       if (sw.keepInFrame && armAngle * dir > 0)
         armAngle = easeOutward(armAngle * dir, this.armOutLimit[isLeftArm ? 0 : 1]) * dir;
       this.evalBodyPointInPlace(armShX, armShY, 1, true);
@@ -4901,6 +5151,11 @@ export class Live2DWebGLRenderer {
       role === Role.PENDANT &&
       !part.meta.grip?.at2 &&
       (pendantGripMode === null || pendantGripMode === 'pendulum' || pendantGripMode === 'rigid');
+    const skipPropHandDeform =
+      role === Role.PROP_HAND &&
+      part.meta.grip !== undefined &&
+      resolveEffectiveGripMode(part.meta.grip, false) === 'rigid' &&
+      this.hasVisibleGripTarget(part.meta.grip);
 
     // Hoist part-constant trig, time oscillations, and skull anchor setup out of the vertex loop.
     let partRotCos = 1;
@@ -4912,7 +5167,8 @@ export class Live2DWebGLRenderer {
     let partTwinkle = 1;
     let partArmSwing = 0;
     let partCatEarPerk = 0;
-    const hasArmDrape = Boolean(part.meta.drape || part.drapeWeights);
+    let propRootX = rootX;
+    let propRootY = rootY;
     const hasTwintailSwing = Boolean(part.meta.swing);
     const catEarAnchor =
       this.skull.active &&
@@ -5018,13 +5274,30 @@ export class Live2DWebGLRenderer {
         break;
       }
       case Role.PROP_HAND: {
-        const isRightHand = rootX < this.fHeadBase0X;
-        partArmSwing = isRightHand ? p.ParamArmR : p.ParamArmL;
-        partBob = Math.sin(timeSec * 2.2 + part.hashPhase * 3.1) * 3.4 - this.fBreath * 3.2;
-        partSway = Math.cos(timeSec * 1.5 + part.hashPhase * 2.4) * 2.2 + p.ParamRibbonSway * 5.0;
-        const rad = partArmSwing * 0.14 + Math.sin(timeSec * 1.8 + part.hashPhase * 3.0) * 0.028;
-        partRotCos = Math.cos(rad);
-        partRotSin = Math.sin(rad);
+        if (!skipPropHandDeform) {
+          const propSlot = classifyPropHandSlot(
+            part.sideSign,
+            rootX,
+            this.fHeadBase0X,
+            this.manifest?.canvasWidth ?? 1024
+          );
+          const slotRoot = anchors.propHandSlots?.[propSlot];
+          if (slotRoot) {
+            propRootX = slotRoot.rootX;
+            propRootY = slotRoot.rootY;
+          }
+          partArmSwing =
+            propSlot === 'C'
+              ? 0.5 * (p.ParamArmL + p.ParamArmR)
+              : propSlot === 'R'
+                ? p.ParamArmR
+                : p.ParamArmL;
+          partBob = -this.fBreath * 3.2;
+          partSway = p.ParamRibbonSway * 5.0;
+          const rad = partArmSwing * 0.14;
+          partRotCos = Math.cos(rad);
+          partRotSin = Math.sin(rad);
+        }
         break;
       }
       case Role.PROP_FLOAT: {
@@ -5322,6 +5595,42 @@ export class Live2DWebGLRenderer {
             break;
           }
           case Role.WHALE_TAIL: {
+            if (tailSpine.mode === 'radial') {
+              const tailSway = p.ParamTailSway;
+              const dx = x - tailSpine.rootX;
+              const dy = y - tailSpine.rootY;
+              const r = Math.hypot(dx, dy);
+              const s = Math.min(1, r / tailSpine.maxRadius);
+              const ux = r > 1e-3 ? dx / r : 0;
+              const uy = r > 1e-3 ? dy / r : 1;
+              const tx = -uy;
+              const ty = ux;
+              const wave1 = Math.sin(s * Math.PI * 1.15);
+              const sTip = Math.pow(s, 1.55);
+              const travelingWave = this.fTailTravelActive
+                ? Math.sin(s * Math.PI * 1.75 - timeSec * 2.1) *
+                  (2.6 + Math.abs(tailSway) * 5.5) *
+                  s
+                : 0;
+              const dTang =
+                (18 * tailSway + 6 * bx) * wave1 + (32 * tailSway - 8 * bx) * sTip + travelingWave;
+              const dRad = -5.5 * tailSway * tailSway * sTip + 3.5 * (breath - 0.5) * s;
+
+              x += tx * dTang + ux * dRad;
+              y += 0.65 * ty * dTang + uy * dRad;
+              const rotBase = 0.06 * bx - 0.12 * tailSway;
+              this.rotate2DInPlace(
+                x,
+                y,
+                tailSpine.rootX,
+                tailSpine.rootY,
+                rotBase * Math.min(1, 1.35 * s)
+              );
+              this.evalBodyPointInPlace(this.tmpX, this.tmpY, 0.92, true);
+              x = this.tmpX;
+              y = this.tmpY;
+              break;
+            }
             // Continuous 3-stage S-wave along the shared tail spine across base/mid_1/mid_2/fin_L/fin_R/glow
             // (exact continuity at every overlapping pixel — zero seam, zero glow drift!)
             const proj =
@@ -5368,7 +5677,7 @@ export class Live2DWebGLRenderer {
                     (by0 - part.meta.bounds.y) / part.meta.bounds.h
                   )
                 : 0;
-            if (drape) {
+            if (hasArmDrape) {
               if (drapeW > 0) {
                 const swing = drapeOffset * drapeW;
                 x += swing;
@@ -5376,7 +5685,8 @@ export class Live2DWebGLRenderer {
               }
             } else {
               const armV = Math.max(0, Math.min(1, (by0 - armTopY) / armH));
-              x += p.ParamRibbonSway * 9.5 * Math.pow(armV, 1.65);
+              x +=
+                p.ParamRibbonSway * 9.5 * Math.pow(armV, 1.65) * (1 - (part.meta.followBody ?? 0));
             }
 
             const follow = part.meta.followBody;
@@ -6341,16 +6651,18 @@ export class Live2DWebGLRenderer {
             break;
           }
           case Role.PROP_HAND: {
-            // Held props (steaming rice bowl, stainless-steel rice basin) follow arm sway + breathing bob
-            this.rotate2DCosSinInPlace(x, y, rootX, rootY, partRotCos, partRotSin);
-            this.evalBodyPointInPlace(
-              this.tmpX + partSway + partArmSwing * 10,
-              this.tmpY + partBob - Math.abs(partArmSwing) * 4,
-              0.45,
-              true
-            );
-            x = this.tmpX;
-            y = this.tmpY;
+            if (!skipPropHandDeform) {
+              // Held props follow shared hand-slot pivot, arm sway, ribbon sway, and breathing bob
+              this.rotate2DCosSinInPlace(x, y, propRootX, propRootY, partRotCos, partRotSin);
+              this.evalBodyPointInPlace(
+                this.tmpX + partSway + partArmSwing * 10,
+                this.tmpY + partBob - Math.abs(partArmSwing) * 4,
+                1.0,
+                true
+              );
+              x = this.tmpX;
+              y = this.tmpY;
+            }
             break;
           }
           case Role.PROP_FLOAT: {

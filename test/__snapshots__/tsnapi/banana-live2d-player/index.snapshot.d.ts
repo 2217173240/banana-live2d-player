@@ -119,6 +119,8 @@ export interface TailSpineMetrics {
   perpX: number;
   perpY: number;
   maxProj: number;
+  mode: 'spine' | 'radial';
+  maxRadius: number;
 }
 export interface TailSpineSet {
   shared: TailSpineMetrics;
@@ -517,6 +519,8 @@ export declare class Live2DWebGLRenderer {
   updatePartGeometry(_: string, _: PartRect, _: readonly [number, number]): boolean;
   private refreshAppendageAnchors;
   private refreshClothAnchors;
+  private refreshPropHandAnchors;
+  private refreshArmAnchorsAndDrape;
   updatePartState(_: Record<string, {
     visible: boolean;
     opacity: number;
@@ -579,8 +583,11 @@ export declare class Live2DWebGLRenderer {
   private readonly gripTarget;
   private readonly gripSelf;
   private readonly gripTarget2;
+  private readonly gripFrame;
   private applyGlue;
   getGluePairs(_: string): readonly number[] | null;
+  private hasVisibleGripTarget;
+  private applyOnePointRigidSE2Grip;
   private applyGripBindings;
   private guardJaw;
   private deformPart;

@@ -327,3 +327,148 @@ export function applySimilarityGripFromRestInPlace(
     deformed[i + 1] = ty1 + b * rx + a * ry;
   }
 }
+
+/**
+ * Samples a target grid's live anchor `(tx, ty)` and local unit-length rotation `(cos, sin)`
+ * at rest point `(gx, gy)` using a single bounded tangent probe inside `mesh` bounds.
+ * Writes `[tx, ty, cos, sin]` into `out` (length >= 4) using preallocated scratch buffers
+ * `anchorScratch` and `probeScratch` (length >= 2) with zero allocations.
+ */
+export function sampleGridRigidFrameInto(
+  mesh: GripGridMesh,
+  gx: number,
+  gy: number,
+  out: Float64Array,
+  anchorScratch: Float32Array,
+  probeScratch: Float32Array
+): void {
+  sampleGridInto(mesh, gx, gy, anchorScratch);
+  const tx = anchorScratch[0];
+  const ty = anchorScratch[1];
+  out[0] = tx;
+  out[1] = ty;
+
+  const step = Math.max(2, Math.min(8, 0.05 * Math.min(mesh.w, mesh.h)));
+  const rightRoom = mesh.x + mesh.w - gx;
+  const leftRoom = gx - mesh.x;
+  const downRoom = mesh.y + mesh.h - gy;
+  const upRoom = gy - mesh.y;
+  let ex = 0;
+  let ey = 0;
+  if (rightRoom >= leftRoom && rightRoom > 1e-3) {
+    ex = Math.min(step, rightRoom);
+  } else if (leftRoom > 1e-3) {
+    ex = -Math.min(step, leftRoom);
+  } else if (downRoom >= upRoom && downRoom > 1e-3) {
+    ey = Math.min(step, downRoom);
+  } else if (upRoom > 1e-3) {
+    ey = -Math.min(step, upRoom);
+  }
+
+  const eLen = Math.hypot(ex, ey);
+  if (eLen <= 1e-4) {
+    out[2] = 1;
+    out[3] = 0;
+    return;
+  }
+
+  sampleGridInto(mesh, gx + ex, gy + ey, probeScratch);
+  const dx = probeScratch[0] - tx;
+  const dy = probeScratch[1] - ty;
+  const dLen = Math.hypot(dx, dy);
+  if (dLen <= 1e-6) {
+    out[2] = 1;
+    out[3] = 0;
+    return;
+  }
+
+  const ux0 = ex / eLen;
+  const uy0 = ey / eLen;
+  const ux1 = dx / dLen;
+  const uy1 = dy / dLen;
+  const cosT = ux1 * ux0 + uy1 * uy0;
+  const sinT = uy1 * ux0 - ux1 * uy0;
+  if (tx === gx && ty === gy && Math.abs(sinT) < 1e-5 && cosT > 0) {
+    out[2] = 1;
+    out[3] = 0;
+  } else {
+    out[2] = cosT;
+    out[3] = sinT;
+  }
+}
+
+/**
+ * Maps rest-pose vertices `base` into `deformed` via an SE(2) rigid transform about `(ax, ay)`
+ * onto `(tx, ty)` with rotation `(cosT, sinT)` and optional uniform `scale` (e.g. `bodyShift`
+ * camera-lean scale). Copies `base` bit-for-bit at identity.
+ */
+export function applyRigidSE2GripFromRestInPlace(
+  deformed: Float32Array,
+  base: Readonly<Float32Array>,
+  ax: number,
+  ay: number,
+  tx: number,
+  ty: number,
+  cosT: number,
+  sinT: number,
+  scale = 1
+): void {
+  if (tx === ax && ty === ay && cosT === 1 && sinT === 0 && scale === 1) {
+    deformed.set(base);
+    return;
+  }
+  const a = cosT * scale;
+  const b = sinT * scale;
+  for (let i = 0; i < base.length; i += 2) {
+    const rx = base[i] - ax;
+    const ry = base[i + 1] - ay;
+    deformed[i] = tx + a * rx - b * ry;
+    deformed[i + 1] = ty + b * rx + a * ry;
+  }
+}
+
+/**
+ * Maps rest-pose vertices `base` into `deformed` via a unit-scale SE(2) transform about the
+ * rest anchor midpoint `((ax1+ax2)/2, (ay1+ay2)/2)` onto the live midpoint `((tx1+tx2)/2, (ty1+ty2)/2)`
+ * aligned with `(tx2-tx1, ty2-ty1)`, multiplied by optional uniform `scale` (e.g. `bodyShift` lean).
+ * Prevents rigid two-handed held props from inflating or squashing when hands move apart/together.
+ */
+export function applyTwoPointRigidSE2GripFromRestInPlace(
+  deformed: Float32Array,
+  base: Readonly<Float32Array>,
+  ax1: number,
+  ay1: number,
+  ax2: number,
+  ay2: number,
+  tx1: number,
+  ty1: number,
+  tx2: number,
+  ty2: number,
+  scale = 1
+): void {
+  if (tx1 === ax1 && ty1 === ay1 && tx2 === ax2 && ty2 === ay2 && scale === 1) {
+    deformed.set(base);
+    return;
+  }
+  const m0x = (ax1 + ax2) * 0.5;
+  const m0y = (ay1 + ay2) * 0.5;
+  const m1x = (tx1 + tx2) * 0.5;
+  const m1y = (ty1 + ty2) * 0.5;
+  const sx = ax2 - ax1;
+  const sy = ay2 - ay1;
+  const sLen = Math.hypot(sx, sy);
+  const tx = tx2 - tx1;
+  const ty = ty2 - ty1;
+  const tLen = Math.hypot(tx, ty);
+  let cosT = 1;
+  let sinT = 0;
+  if (sLen > 1e-4 && tLen > 1e-6) {
+    const ux0 = sx / sLen;
+    const uy0 = sy / sLen;
+    const ux1 = tx / tLen;
+    const uy1 = ty / tLen;
+    cosT = ux1 * ux0 + uy1 * uy0;
+    sinT = uy1 * ux0 - ux1 * uy0;
+  }
+  applyRigidSE2GripFromRestInPlace(deformed, base, m0x, m0y, m1x, m1y, cosT, sinT, scale);
+}
