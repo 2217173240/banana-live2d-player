@@ -1452,6 +1452,7 @@ export class Live2DWebGLRenderer {
     this.anchors = entry.anchors;
     this.layout = rigLayout(this.parts, this.renderConfig);
     this.refreshClothAnchors();
+    this.refreshAppendageAnchors();
     this.hasVisibleAnimatedProp = entry.parts.some(
       (p) => p.meta.visible && (p.role === Role.PROP_FLOAT || p.role === Role.PROP_HAND)
     );

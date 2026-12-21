@@ -1053,4 +1053,75 @@ describe('HEAD_FIN & CAT_EAR root-locked flex, skull seating, and runtime refres
     expect(raw.anchors.appendages.headFin.L.rootX).toBe(560);
     expect(raw.anchors.appendages.headFin.L.rootY).toBe(240);
   });
+
+  it('refreshes appendage anchors and rendered vertices on rig cache-hit reload after visibility toggle', async () => {
+    const manifestA = parseRigManifest(
+      makeRawRig([
+        makeRawPart('head_fin_L', 18, {
+          group: 'accessory',
+          role: 'head_fin',
+          visible: true,
+          pivot: [510, 220],
+          bounds: { x: 500, y: 160, w: 80, h: 70 },
+        }),
+        makeRawPart('head_fin_L_alt', 19, {
+          group: 'accessory',
+          role: 'head_fin',
+          visible: false,
+          pivot: [580, 260],
+          bounds: { x: 560, y: 190, w: 90, h: 80 },
+        }),
+      ]),
+      PACK_ID
+    );
+    const manifestB = parseRigManifest(
+      makeRawRig([
+        makeRawPart('cat_ear_L', 18, {
+          group: 'accessory',
+          role: 'cat_ear',
+          pivot: [500, 200],
+          bounds: { x: 480, y: 130, w: 60, h: 70 },
+        }),
+      ]),
+      'appendage-other-rig' as CharacterId
+    );
+
+    const { renderer, raw } = createMockRenderer();
+    const pose: ParamValues = {
+      ...createDefaultParams(),
+      ParamAngleX: 18,
+      ParamCatEarBounce: 1,
+      ParamEyeLSmile: 0.8,
+      ParamBreath: 0,
+    };
+
+    // Baseline render on fresh load of manifestA (head_fin_L visible, head_fin_L_alt hidden)
+    await renderer.loadRig(manifestA, BASE_RENDER_CFG);
+    renderer.render(pose, RENDER_OPTS);
+    const freshDeformed = new Float32Array(renderer.getPartPositions('head_fin_L')!.deformed);
+
+    // Mutate cached entry's appendage anchors by toggling visibility to head_fin_L_alt
+    renderer.updatePartState({
+      head_fin_L: { visible: false, opacity: 1 },
+      head_fin_L_alt: { visible: true, opacity: 1 },
+    });
+    expect(raw.anchors.appendages.headFin.L.primaryId).toBe('head_fin_L_alt');
+    expect(raw.anchors.headFinLRootX).toBe(580);
+
+    // Switch to another rig and switch back -> hits rigCache -> activateRigEntry restores manifestA.visible
+    await renderer.loadRig(manifestB, BASE_RENDER_CFG);
+    await renderer.loadRig(manifestA, BASE_RENDER_CFG);
+
+    expect(raw.anchors.appendages.headFin.L.primaryId).toBe('head_fin_L');
+    expect(raw.anchors.appendages.headFin.L.rootX).toBe(510);
+    expect(raw.anchors.appendages.headFin.L.rootY).toBe(220);
+    expect(raw.anchors.headFinLRootX).toBe(510);
+    expect(raw.anchors.headFinLRootY).toBe(220);
+
+    // Rendered vertices must match fresh load bit-for-bit (zero stale anchor carry-over)
+    renderer.render(pose, RENDER_OPTS);
+    expect(Array.from(renderer.getPartPositions('head_fin_L')!.deformed)).toEqual(
+      Array.from(freshDeformed)
+    );
+  });
 });
