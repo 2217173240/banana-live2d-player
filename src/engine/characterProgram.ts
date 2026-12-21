@@ -286,16 +286,25 @@ function compileShader(gl: WebGL2RenderingContext, type: number, src: string): W
 
 export function createProgram(gl: WebGL2RenderingContext): WebGLProgram {
   const vs = compileShader(gl, gl.VERTEX_SHADER, VERT_SRC);
-  const fs = compileShader(gl, gl.FRAGMENT_SHADER, FRAG_SRC);
-  const prog = gl.createProgram();
-  if (!prog) throw new Error('Failed to create program');
-  gl.attachShader(prog, vs);
-  gl.attachShader(prog, fs);
-  gl.linkProgram(prog);
-  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
-    throw new Error(`Program link error: ${gl.getProgramInfoLog(prog)}`);
+  let fs: WebGLShader | null = null;
+  let prog: WebGLProgram | null = null;
+  try {
+    fs = compileShader(gl, gl.FRAGMENT_SHADER, FRAG_SRC);
+    prog = gl.createProgram();
+    if (!prog) throw new Error('Failed to create program');
+    gl.attachShader(prog, vs);
+    gl.attachShader(prog, fs);
+    gl.linkProgram(prog);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+      throw new Error(`Program link error: ${gl.getProgramInfoLog(prog)}`);
+    }
+    gl.deleteShader(vs);
+    gl.deleteShader(fs);
+    return prog;
+  } catch (err) {
+    if (prog) gl.deleteProgram(prog);
+    if (fs) gl.deleteShader(fs);
+    gl.deleteShader(vs);
+    throw err;
   }
-  gl.deleteShader(vs);
-  gl.deleteShader(fs);
-  return prog;
 }

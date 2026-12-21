@@ -368,7 +368,7 @@ export class Live2DWebGLRenderer {
   lidCache
   mouthShapeInPlace(_, _, _, _, _, _) {}
   keepMouthLineInPlace(_, _, _, _, _, _) {}
-  prepareMouthLine(_, _, _) {}
+  prepareMouthLine(_, _, _, _) {}
   lidYAt(_, _, _) {}
   lidOutside(_, _) {}
   lidAcross(_, _) {}

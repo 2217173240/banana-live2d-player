@@ -406,12 +406,14 @@ describe('Live2DWebGLRenderer context release and restore hardening', () => {
 
     expect(() => canvas.dispatchEvent('webglcontextrestored')).toThrow(/mock link failure/);
     expect(mock.gl.isContextLost()).toBe(false);
+    // createProgram cleaned up the failed restore program and its two shaders immediately.
+    expect(mock.stats.programsDeleted).toBe(1);
 
-    // Old handles are invalid (contextLost stayed true), so deleteProgram must be skipped,
+    // Old handles are invalid (contextLost stayed true), so deleteProgram must be skipped on dispose,
     // while the live restored GL context itself must still be released when releaseContext: true.
     renderer.dispose({ releaseContext: true });
     renderer.dispose({ releaseContext: true });
-    expect(mock.stats.programsDeleted).toBe(0);
+    expect(mock.stats.programsDeleted).toBe(1);
     expect(mock.stats.loseContextCalls).toBe(1);
     expect(mock.gl.isContextLost()).toBe(true);
   });

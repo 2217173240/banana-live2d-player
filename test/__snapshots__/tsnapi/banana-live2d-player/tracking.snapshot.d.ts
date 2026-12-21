@@ -327,7 +327,7 @@ export declare function mapIphoneHeadAngles(_: {
   pitch: number;
   roll: number;
 }, _: number, _: boolean): IPhoneHeadAngles;
-export declare function mouthOpenWithTongue(_: number, _: number): number;
+export declare function mouthOpenWithTongue(_: number, _: number, _?: boolean): number;
 export declare function planTrackingSourceSwitch(_: TrackingSourceSwitchInput): TrackingSourceSwitchPlan;
 export declare function projectAccelToScreen(_: number, _: number, _: number): {
   x: number;

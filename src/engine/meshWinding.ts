@@ -91,9 +91,16 @@ function triangleLimit(
   const interiorMin = linear < 0 && linear + 2 * quadratic * limit > 0;
   if (!interiorMin && margin + limit * (linear + limit * quadratic) >= 0) return limit;
   const discriminant = linear * linear - 4 * quadratic * margin;
-  // First positive root (Citardauq form), including the linear case. Extend the tangent limit
-  // continuously when the minimum just clears the floor instead of snapping to 1.
-  return Math.min(limit, (2 * margin) / (Math.sqrt(Math.max(0, discriminant)) - linear));
+  const root = Math.sqrt(Math.max(0, discriminant));
+  // First positive root, avoiding catastrophic cancellation in both sign regimes:
+  // when linear > 0 and quadratic < 0, use the standard form (linear + root) / (-2 * quadratic);
+  // otherwise use the Citardauq form (2 * margin) / (root - linear), which also covers linear === 0
+  // and quadratic === 0. Extend continuously when the minimum just clears the floor.
+  const firstPositiveRoot =
+    linear > 0 && quadratic < 0
+      ? (linear + root) / (-2 * quadratic)
+      : (2 * margin) / (root - linear);
+  return Math.min(limit, firstPositiveRoot);
 }
 
 /** One safe blend weight for both triangles of every cell, with absolute XY inputs. */

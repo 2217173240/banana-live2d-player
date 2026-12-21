@@ -2688,14 +2688,21 @@ export class Live2DWebGLRenderer {
    * Near closure or rounded vowels the outline bands can overlap. Limit their common
    * correction before the head transform so the mouth never draws over itself.
    */
-  private prepareMouthLine(part: LoadedPart, line: MouthLine, dst: Float32Array): number {
+  private prepareMouthLine(
+    part: LoadedPart,
+    line: MouthLine,
+    dst: Float32Array,
+    restOffset: Float32Array | null = null
+  ): number {
     const { basePositions: base, uvs, role, grid } = part;
     const b = part.meta.bounds;
     for (let i = 0; i < base.length; i += 2) {
-      this.mouthShapeInPlace(role, b, base[i], base[i + 1], uvs[i], uvs[i + 1]);
+      const bx0 = restOffset ? base[i] + restOffset[i] : base[i];
+      const by0 = restOffset ? base[i + 1] + restOffset[i + 1] : base[i + 1];
+      this.mouthShapeInPlace(role, b, bx0, by0, uvs[i], uvs[i + 1]);
       line.plain[i] = this.tmpX;
       line.plain[i + 1] = this.tmpY;
-      this.keepMouthLineInPlace(line.distances, i, role, b, base[i], base[i + 1]);
+      this.keepMouthLineInPlace(line.distances, i, role, b, bx0, by0);
       dst[i] = this.tmpX;
       dst[i + 1] = this.tmpY;
     }
@@ -2709,7 +2716,8 @@ export class Live2DWebGLRenderer {
       const cx = b.x + b.w * 0.5;
       const sx = Math.max(0.42, this.fMouthScaleX);
       for (let i = 0; i < base.length; i += 2) {
-        line.plain[i] = cx + (base[i] - cx) * sx + this.fMouthShiftX;
+        const bx0 = restOffset ? base[i] + restOffset[i] : base[i];
+        line.plain[i] = cx + (bx0 - cx) * sx + this.fMouthShiftX;
       }
     }
     return limitGridBlend(line.plain, dst, grid.cols, grid.rows);
@@ -4300,11 +4308,25 @@ export class Live2DWebGLRenderer {
           gy,
           this.fPendantSwing
         );
-        applyRigidGripOffsetInPlace(
-          part.deformedPositions,
-          this.gripTarget[0] - gx,
-          this.gripTarget[1] - gy
-        );
+        const scale =
+          this.bodyShift.active && this.bodyShift.lean !== 0
+            ? this.bodyShift.project(gx, gy, this.xy)
+            : 1;
+        if (scale !== 1) {
+          const def = part.deformedPositions;
+          const tx = this.gripTarget[0];
+          const ty = this.gripTarget[1];
+          for (let j = 0; j < def.length; j += 2) {
+            def[j] = tx + (def[j] - gx) * scale;
+            def[j + 1] = ty + (def[j + 1] - gy) * scale;
+          }
+        } else {
+          applyRigidGripOffsetInPlace(
+            part.deformedPositions,
+            this.gripTarget[0] - gx,
+            this.gripTarget[1] - gy
+          );
+        }
       } else if (mode === 'rigid') {
         sampleGridInto(part.grid, gx, gy, this.gripSelf);
         applyRigidGripOffsetInPlace(
@@ -4731,7 +4753,9 @@ export class Live2DWebGLRenderer {
       ? 0
       : Math.max(roundGuard, 1 - smoothstep01(0.1, MOUTH_OPEN_BLEND_END, mouthOpen));
     const lineWeight =
-      line && lineGuard > 0 ? 1 - lineGuard * (1 - this.prepareMouthLine(part, line, dst)) : 1;
+      line && lineGuard > 0
+        ? 1 - lineGuard * (1 - this.prepareMouthLine(part, line, dst, restOffset))
+        : 1;
     const joinsNeck =
       role === Role.BODY_INNER ||
       role === Role.NECK_SHADOW ||
@@ -5871,6 +5895,7 @@ export class Live2DWebGLRenderer {
               y = this.tmpY;
               break;
             }
+            const px1 = this.mouthProfile.pxScale;
             const cornerCurve = evalBezierPath1D(u, 1.0, -0.15, -0.15, 1.0);
             const widthFactor = Math.max(
               0.45,
@@ -5879,16 +5904,18 @@ export class Live2DWebGLRenderer {
             x = boxCx + (x - boxCx) * widthFactor + this.fMouthShiftX;
             // Pressed lips thin the line and take most of the smile out of it.
             if (fine.press > 0) y = boxCy + (y - boxCy) * fine.pressed(0.42);
-            y -= mouthForm * 5.0 * cornerCurve * fine.pressed(0.35);
+            y -= mouthForm * (5.0 * px1) * cornerCurve * fine.pressed(0.35);
             // Pursed lips: a closed pucker presses the corners down, so the short line flattens
             // into a small pout instead of reading as a shrunken smile.
             if (mouthPucker > 0) {
-              y += mouthPucker * CLOSED_PUCKER_CORNER_DROP_PX * cornerCurve;
+              y += mouthPucker * (CLOSED_PUCKER_CORNER_DROP_PX * px1) * cornerCurve;
             }
-            y -= mouthX * (u - 0.5) * 6.0;
+            y -= mouthX * (u - 0.5) * (6.0 * px1);
             // A shrug arches the middle of the line up; a lifted or dropped lip takes its edge along.
-            if (fine.shrug > 0) y -= fine.shrug * 4.4 * evalBezierPath1D(u, -0.35, 1.0, 1.0, -0.35);
-            if (fine.upperUp > 0 || fine.lowerDown > 0) y += fine.lipShiftY(v, 0, 1.8, 1.8);
+            if (fine.shrug > 0)
+              y -= fine.shrug * (4.4 * px1) * evalBezierPath1D(u, -0.35, 1.0, 1.0, -0.35);
+            if (fine.upperUp > 0 || fine.lowerDown > 0)
+              y += fine.lipShiftY(v, 0, 1.8 * px1, 1.8 * px1);
             this.applyHeadTransformInPlace(x, y, 0.76, 0.7, 0.05, true);
             x = this.tmpX;
             y = this.tmpY;
@@ -5981,10 +6008,14 @@ export class Live2DWebGLRenderer {
             break;
           }
           case Role.MOUTH_GENERIC: {
+            const px1 = this.mouthProfile.pxScale;
             const genericScaleY =
               (0.4 + mouthOpen * 0.65 + fine.weigh(0, 0, 0.1, 0.12)) * fine.pressed(0.3);
             x = boxCx + (x - boxCx) * Math.max(0.5, this.fMouthScaleX) + this.fMouthShiftX;
-            y = boxCy + (y - boxCy) * genericScaleY + fine.lipShiftY(v, 2.4, 1.4, 1.6);
+            y =
+              boxCy +
+              (y - boxCy) * genericScaleY +
+              fine.lipShiftY(v, 2.4 * px1, 1.4 * px1, 1.6 * px1);
             this.applyHeadTransformInPlace(x, y, 0.76, 0.7, 0.05, true);
             x = this.tmpX;
             y = this.tmpY;
@@ -6636,7 +6667,9 @@ export class Live2DWebGLRenderer {
     );
     const tongueOverLip = tongue.overLipPass ? layers.cavity[tongue.overLipAfter] : null;
 
-    const axNorm = params.ParamAngleX / 30;
+    const hr = manifest.headRange;
+    const axNorm = hr ? (params.ParamAngleX / 30) * hr.x : params.ParamAngleX / 30;
+    const ayNorm = hr ? (params.ParamAngleY / 30) * hr.y : params.ParamAngleY / 30;
     // The key light is fixed in the scene and the head turns under it. A caster standing d px
     // in front of a surface facing n throws its shadow d / (n . l) along the light, away from
     // it: turned away from the light the shadow lengthens and softens, turned toward it it
@@ -6646,8 +6679,8 @@ export class Live2DWebGLRenderer {
       castY = 0,
       castSoft = 1;
     if (light) {
-      const yaw = (params.ParamAngleX / 30) * TURN_RAD + (params.ParamBodyAngleX * Math.PI) / 180;
-      const pitch = (params.ParamAngleY / 30) * 0.295 + (params.ParamBodyAngleY * Math.PI) / 180;
+      const yaw = axNorm * TURN_RAD + (params.ParamBodyAngleX * Math.PI) / 180;
+      const pitch = ayNorm * 0.295 + (params.ParamBodyAngleY * Math.PI) / 180;
       const [lx, ly, lz] = light.dir;
       const ndl = Math.max(
         0.2,
