@@ -1,6 +1,7 @@
 import { test } from 'vitest';
 import assert from 'node:assert/strict';
 import { createSyntheticRigRaw } from './helpers/syntheticRig.ts';
+import { MultiPendulumChain, OneEuroFilter } from '../src/engine/bezierWarp.ts';
 import { Live2DPhysicsEngine } from '../src/engine/physics.ts';
 import { createDefaultParams } from '../src/types/live2d.ts';
 import { parseRigManifest } from '../src/characters/parseRig.ts';
@@ -167,4 +168,70 @@ test('physics problems are all reported in one pass, with paths and actual value
   ])
     assert.match(text, needle);
   assert.equal(text.split('\n').length, 6, text);
+});
+
+test('physics validation rejects negative/zero clamp and unstable stiffness, damping, or reaction', () => {
+  const raw = rigRaw();
+  const [front, side, back, ahoge] = raw.physics.chains;
+  front.outputs[0].clamp = 0;
+  side.outputs[0].clamp = -1.5;
+  back.nodes[0].stiffness = 10000;
+  ahoge.nodes[0].damping = 80;
+  raw.physics.chains[4].nodes[0].reaction = 60;
+  const text = rigErrors(raw);
+  for (const needle of [
+    /hair_front\)\.outputs\[0\].*clamp": expected > 0/,
+    /hair_side\)\.outputs\[0\].*clamp": expected > 0/,
+    /hair_back\)\.nodes\[0\]\.stiffness.*effective stiffness/,
+    /ahoge\)\.nodes\[0\]\.damping.*effective damping/,
+    /cat_ear\)\.nodes\[0\].*reaction": expected 0\.\.50/,
+  ])
+    assert.match(text, needle);
+});
+
+test('extendSoft respects output clamp, non-finite inputs are sanitized, pendulum resets NaN, and OneEuroFilter handles minCutoff=0', () => {
+  const eng = new Live2DPhysicsEngine();
+  // Drive tail hard at an off-step frame rate (144 Hz -> ahead > 0) and verify clamp <= 1.2
+  for (let i = 0; i < 120; i++) {
+    const p = {
+      ...createDefaultParams(),
+      ParamBodyAngleX: i % 20 < 10 ? 15 : -15,
+      ParamBodyAngleZ: i % 20 < 10 ? 15 : -15,
+    };
+    const out = eng.update(1 / 144, p, { ...cfg, hairStiffness: 2, clothIntensity: 2 }, false);
+    assert.ok(
+      Math.abs(out.ParamTailSway) <= 1.2 + 1e-12,
+      `ParamTailSway exceeded 1.2 clamp: ${out.ParamTailSway}`
+    );
+  }
+
+  // Non-finite bust/body/breath/stiffness/damping never produce NaN outputs
+  const nanOut = eng.update(
+    1 / 60,
+    {
+      ...createDefaultParams(),
+      ParamBodyAngleY: NaN,
+      ParamBodyAngleZ: Infinity,
+      ParamBreath: NaN,
+    },
+    { ...cfg, hairStiffness: NaN, hairDamping: -5 },
+    false
+  );
+  assert.ok(Number.isFinite(nanOut.ParamBustX));
+  assert.ok(Number.isFinite(nanOut.ParamBustY));
+  assert.ok(Number.isFinite(nanOut.ParamHairFront));
+
+  // MultiPendulumChain resets non-finite internal state
+  const chain = new MultiPendulumChain([
+    { length: 1, reaction: 1, damping: 4, stiffness: 40, scale: 1 },
+  ]);
+  chain.nodes[0].angle = NaN;
+  chain.nodes[0].vel = Infinity;
+  const out = chain.step(1 / 60, 0.2, 0);
+  assert.ok(Number.isFinite(out[0]));
+
+  // OneEuroFilter with minCutoff = 0 remains finite
+  const filter = new OneEuroFilter(0, 0, 0);
+  assert.equal(filter.filter(1, 1 / 60), 1);
+  assert.ok(Number.isFinite(filter.filter(2, 1 / 60)));
 });

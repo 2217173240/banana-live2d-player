@@ -164,6 +164,11 @@ import {
   type ArmSwingConfig,
 } from './armFrame.ts';
 import { BodyShift } from './bodyShift.ts';
+import {
+  projectSimpleHeadPoint,
+  resolveSimpleHeadSpan,
+  simpleHeadLayerDepth,
+} from './simpleHeadProjection.ts';
 
 /** Twintail `swing`: defaults, and the share of the strand's length over which its root stays stiff. */
 const SWING_FOLLOW = 0.25;
@@ -1341,6 +1346,7 @@ export class Live2DWebGLRenderer {
     this.loadVersion++;
     this.rigCache = [];
     this.dropCharacter();
+    this.manifest = null;
     this.clipFbo = null;
     this.clipTex = null;
     this.clipW = 0;
@@ -1624,6 +1630,13 @@ export class Live2DWebGLRenderer {
       }
     }
 
+    let pendingTex: WebGLTexture | null = null;
+    let pendingVertexBuffer: WebGLBuffer | null = null;
+    let pendingUvBuffer: WebGLBuffer | null = null;
+    let pendingIndexBuffer: WebGLBuffer | null = null;
+    let pendingWireIndexBuffer: WebGLBuffer | null = null;
+    let pendingVao: WebGLVertexArrayObject | null = null;
+    let pendingWireVao: WebGLVertexArrayObject | null = null;
     try {
       gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
       for (let i = 0; i < sorted.length; i++) {
@@ -1842,6 +1855,7 @@ export class Live2DWebGLRenderer {
           throw new Error(`Mesh exceeds the WebGL index limit for "${meta.id}"`);
 
         const tex = gl.createTexture()!;
+        pendingTex = tex;
         gl.bindTexture(gl.TEXTURE_2D, tex);
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
@@ -1938,14 +1952,17 @@ export class Live2DWebGLRenderer {
         this.cachedVao = null;
 
         const vertexBuffer = gl.createBuffer()!;
+        pendingVertexBuffer = vertexBuffer;
         gl.bindBuffer(gl.ARRAY_BUFFER, vertexBuffer);
         gl.bufferData(gl.ARRAY_BUFFER, deformedPositions, gl.DYNAMIC_DRAW);
 
         const uvBuffer = gl.createBuffer()!;
+        pendingUvBuffer = uvBuffer;
         gl.bindBuffer(gl.ARRAY_BUFFER, uvBuffer);
         gl.bufferData(gl.ARRAY_BUFFER, uvs, gl.STATIC_DRAW);
 
         const indexBuffer = gl.createBuffer()!;
+        pendingIndexBuffer = indexBuffer;
         gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, indexBuffer);
         const alpha =
           sampling &&
@@ -1968,11 +1985,13 @@ export class Live2DWebGLRenderer {
         } else gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.STATIC_DRAW);
 
         const wireIndexBuffer = gl.createBuffer()!;
+        pendingWireIndexBuffer = wireIndexBuffer;
         gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, wireIndexBuffer);
         gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, wireIndices, gl.STATIC_DRAW);
 
         // Pre-bind triangle VAO & wireframe VAO to eliminate per-draw attrib setup overhead
         const vao = gl.createVertexArray()!;
+        pendingVao = vao;
         gl.bindVertexArray(vao);
         gl.bindBuffer(gl.ARRAY_BUFFER, vertexBuffer);
         gl.enableVertexAttribArray(0);
@@ -1983,6 +2002,7 @@ export class Live2DWebGLRenderer {
         gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, indexBuffer);
 
         const wireVao = gl.createVertexArray()!;
+        pendingWireVao = wireVao;
         gl.bindVertexArray(wireVao);
         gl.bindBuffer(gl.ARRAY_BUFFER, vertexBuffer);
         gl.enableVertexAttribArray(0);
@@ -2114,8 +2134,22 @@ export class Live2DWebGLRenderer {
         sampleVertexBlends(loaded);
         newParts.push(loaded);
         newPartMap.set(meta.id, loaded);
+        pendingTex = null;
+        pendingVertexBuffer = null;
+        pendingUvBuffer = null;
+        pendingIndexBuffer = null;
+        pendingWireIndexBuffer = null;
+        pendingVao = null;
+        pendingWireVao = null;
       }
     } catch (err) {
+      if (pendingVao) gl.deleteVertexArray(pendingVao);
+      if (pendingWireVao) gl.deleteVertexArray(pendingWireVao);
+      if (pendingTex) gl.deleteTexture(pendingTex);
+      if (pendingVertexBuffer) gl.deleteBuffer(pendingVertexBuffer);
+      if (pendingUvBuffer) gl.deleteBuffer(pendingUvBuffer);
+      if (pendingIndexBuffer) gl.deleteBuffer(pendingIndexBuffer);
+      if (pendingWireIndexBuffer) gl.deleteBuffer(pendingWireIndexBuffer);
       this.releaseParts(newParts);
       throw err;
     }
@@ -2741,9 +2775,9 @@ export class Live2DWebGLRenderer {
   private applyHeadTransformInPlace(
     x: number,
     y: number,
-    depthParallaxX: number,
-    depthParallaxY: number,
-    perspScale: number,
+    _depthParallaxX: number,
+    _depthParallaxY: number,
+    _perspScale: number,
     facialFeature = false
   ): void {
     // Deformers act on the vertex after its own local motion (blink, mouth, gaze).
@@ -2761,13 +2795,19 @@ export class Live2DWebGLRenderer {
       this.tmpY = this.fLiveHeadPivotY + dx * this.fSinHeadRoll + dy * this.fCosHeadRoll;
       return;
     }
-    let rx = x - this.fHeadBase0X + this.fTurnX * 14.5 * depthParallaxX;
-    let ry = y - this.fHeadBase0Y - this.fTurnY * 10.5 * depthParallaxY;
-    const shrinkX = 1 - Math.abs(this.fTurnX) * perspScale;
-    const rxNorm = rx / 180;
-    const symCurveY = -(rxNorm * rxNorm) * this.fTurnY * 2.2 * depthParallaxX;
-    rx *= shrinkX;
-    ry += symCurveY;
+    projectSimpleHeadPoint(
+      x,
+      y,
+      this.fHeadBase0X,
+      this.fHeadBase0Y,
+      resolveSimpleHeadSpan(this.manifest),
+      this.fTurnX,
+      this.fTurnY,
+      simpleHeadLayerDepth(this.skullRole),
+      this.xy
+    );
+    const rx = this.xy[0] - this.fHeadBase0X;
+    const ry = this.xy[1] - this.fHeadBase0Y;
     this.tmpX = this.fLiveHeadPivotX + rx * this.fCosHeadRoll - ry * this.fSinHeadRoll;
     this.tmpY = this.fLiveHeadPivotY + rx * this.fSinHeadRoll + ry * this.fCosHeadRoll;
   }
@@ -3353,7 +3393,10 @@ export class Live2DWebGLRenderer {
       hy = y + liftY;
     const rootW = hairRootWeight(anchors.hairRoots, by0, t);
     if (!this.skull.active || !anchors.hasBangsBounds) {
+      const prevRole = this.skullRole;
+      if (!this.skull.active) this.skullRole = Role.HAIR_SIDE;
       this.applyHairTransformInPlace(hx, hy, rootW, ...SIDE_HAIR_DEPTH);
+      this.skullRole = prevRole;
       this.relaxHairInPlace(by0, bx0);
       return;
     }
@@ -3909,6 +3952,23 @@ export class Live2DWebGLRenderer {
     let lx = xIn - this.fNeckBase0X;
     let ly = yIn - this.fNeckBase0Y;
     lx *= 1 - overTab * (0.14 + Math.abs(this.fAx) * 0.16);
+    if (!this.skull.active && overTab > 0 && lx * this.fTurnX > 0) {
+      // Tuck the hidden far-cheek backing tab inward to stay behind face_base's turned contour.
+      const overTuck = Math.min(1, overTab / 0.4);
+      projectSimpleHeadPoint(
+        this.fHeadBase0X + lx,
+        this.fHeadBase0Y,
+        this.fHeadBase0X,
+        this.fHeadBase0Y,
+        resolveSimpleHeadSpan(this.manifest),
+        this.fTurnX,
+        0,
+        0,
+        this.xy
+      );
+      const tuckedLx = this.xy[0] - this.fHeadBase0X;
+      lx += (tuckedLx - lx) * overTuck;
+    }
     const flareUp = this.manifest?.faceTurn?.shape?.neckFlareUp ?? 0;
     if (flareUp && this.fAy > 0) {
       // Looking up, the underside of the jaw shows: the top of the neck widens toward
@@ -3919,7 +3979,16 @@ export class Live2DWebGLRenderer {
     ly *= 1 + this.fAy * 0.14 * clampedT;
     lx += this.fNeckFollowX * smoothW;
 
-    const localBend = this.fNeckRoll * smoothW + this.fAzRad * 0.36 * overTab;
+    let localBend: number;
+    if (!this.skull.active && !this.fCollarPinned) {
+      // Single C¹ ramp across the full neck height with a curvature-bounded cap so compact necks never fold.
+      const u = Math.min(1, neckT / 1.4);
+      const ramp = u * u * (3 - 2 * u);
+      const cap = Math.min(Math.abs(this.fHeadOwnRoll), 0.18 * (this.fNeckSpan / 24));
+      localBend = (this.fHeadOwnRoll < 0 ? -cap : cap) * ramp;
+    } else {
+      localBend = this.fNeckRoll * smoothW + this.fAzRad * 0.36 * overTab;
+    }
     this.rotate2DInPlace(lx, ly, 0, 0, localBend);
     const bxLocal = this.tmpX;
     const byLocal = this.tmpY;
@@ -4161,6 +4230,7 @@ export class Live2DWebGLRenderer {
       )
     );
     this.poseSpan = manifest.faceTurn ? eyeSpan : 0;
+    resolveSimpleHeadSpan(manifest);
     const hangCfg = manifest.hairHang ?? this.renderConfig.hairHang;
     // Long hair hangs on any rig that asks for it, face-turn config or not.
     this.hangSpan = this.poseSpan || (hangCfg !== undefined ? eyeSpan : 0);
@@ -4376,7 +4446,7 @@ export class Live2DWebGLRenderer {
     }
     // A wrinkled nose or a lifted upper lip draws the middle of the face up a little.
     const midFaceLift = 0 - this.fSneer * 2.0 - this.fine.weigh(0, 0, 1.1, 0);
-    const turnCheek = this.skull.active ? 0 : this.fTurnX * 6.2;
+    const turnCheek = 0;
     this.faceWarpDx[8] = -puffX + turnCheek * 0.65;
     this.faceWarpDx[9] = -puffX * 0.3 + turnCheek;
     this.faceWarpDx[10] = puffX * 0.3 + turnCheek;
@@ -4513,7 +4583,7 @@ export class Live2DWebGLRenderer {
     const skirtS2 =
       this.hasSkirtSway2 && Number.isFinite(p.ParamSkirtSway2) ? p.ParamSkirtSway2 : skirtS1;
     this.fSkirtSway2 = skirtS2;
-    const sLag = skirtS2 - skirtS1;
+    const sLag = this.fSkirtSway2 - skirtS1;
     const m2 = Math.sqrt(skirtS2 * skirtS2 + 0.0225) - 0.15;
     const flareSway = 12 * skirtS2 * skirtS2 + 6 * m2;
     const flare = flareSway + this.fBreath * 4.0;
@@ -5556,16 +5626,24 @@ export class Live2DWebGLRenderer {
               if (svRaw > 1) {
                 const o = svRaw - 1;
                 const e = o / (1 + 0.45 * o);
-                const s2 = this.fSkirtSway2;
-                const dRow = evalBezierPath1D(
+                // Sway-only row difference keeps breath from flaring below sv = 1 while matching
+                // the cubic Bezier hem slope 3 * (row3 - row2) continuously across sv = 1.
+                const dRowX = evalBezierPath1D(
                   su,
                   this.skirtSwayRowDiff[0],
                   this.skirtSwayRowDiff[1],
                   this.skirtSwayRowDiff[2],
                   this.skirtSwayRowDiff[3]
                 );
-                dxSkirt += e * (0.9 * dRow + 14 * s2);
-                dySkirt -= e * (4.2 * s2 * s2 + 2.5 * (2 * su - 1) * s2);
+                const dRowY = evalBezierPath1D(
+                  su,
+                  this.skirtWarpDy[12] - this.skirtWarpDy[8],
+                  this.skirtWarpDy[13] - this.skirtWarpDy[9],
+                  this.skirtWarpDy[14] - this.skirtWarpDy[10],
+                  this.skirtWarpDy[15] - this.skirtWarpDy[11]
+                );
+                dxSkirt += 3 * e * dRowX;
+                dySkirt += 3 * e * dRowY;
               }
               const panelMult = part.isSkirtPanel ? 1 + strandLag * 0.35 : 1.0;
               x += dxSkirt * panelMult;
@@ -6033,7 +6111,7 @@ export class Live2DWebGLRenderer {
               y += (y - finRootY) * near * 0.085;
             }
             this.rotate2DInPlace(x, y, finRootX, finRootY, partCatEarPerk * flex);
-            x = finRootX + (this.tmpX - finRootX) * (1 + axFlat * sideSign * 0.09 * flex);
+            x = this.tmpX;
             y = this.tmpY;
             this.applyHeadTransformInPlace(x, y, -0.14, 0.1, 0.05);
             x = this.tmpX;
@@ -6063,8 +6141,6 @@ export class Live2DWebGLRenderer {
             break;
           }
           case Role.EAR: {
-            const sideSign = isLeftPart ? 1 : -1;
-            x = rootX + (x - rootX) * Math.max(0.62, 1 + axFlat * sideSign * 0.2);
             this.applyHeadTransformInPlace(x, y, -0.32, -0.18, 0.04);
             x = this.tmpX;
             y = this.tmpY;
@@ -6121,8 +6197,6 @@ export class Live2DWebGLRenderer {
               const room = lid.lowerLift;
               y -= smile * 4.2 * arch * ((v - 0.5) / 0.5) * room;
             }
-            const sideSign = isLeftPart ? 1 : -1;
-            x = boxCx + (x - boxCx) * (1 - Math.max(0, -axFlat * sideSign) * 0.1);
             this.applyHeadTransformInPlace(x, y, 0.72, 0.68, 0.05, true);
             x = this.tmpX;
             y = this.tmpY;
@@ -6152,8 +6226,6 @@ export class Live2DWebGLRenderer {
               : 1 - eyeJx * 0.028 + eyeJy * 0.042;
             x = boxCx + (x - boxCx) * pupilScale * jellySquashX + gazeX;
             y = boxCy + (y - boxCy) * pupilScale * jellySquashY + gazeY;
-            const sideSign = isLeftPart ? 1 : -1;
-            x = boxCx + (x - boxCx) * (1 - Math.max(0, -axFlat * sideSign) * 0.09);
             this.applyHeadTransformInPlace(x, y, 0.74, 0.69, 0.05, true);
             x = this.tmpX;
             y = this.tmpY;
@@ -6176,8 +6248,6 @@ export class Live2DWebGLRenderer {
             const jellySquashY = 1 - eyeJx * 0.03 + eyeJy * 0.046;
             x = boxCx + (x - boxCx) * blinkScale * gazeForeshortenX * jellySquashX + gazeX;
             y = boxCy + (y - boxCy) * blinkScale * gazeForeshortenY * jellySquashY + gazeY;
-            const sideSign = isLeftPart ? 1 : -1;
-            x = boxCx + (x - boxCx) * (1 - Math.max(0, -axFlat * sideSign) * 0.09);
             this.applyHeadTransformInPlace(x, y, 0.74, 0.69, 0.05, true);
             x = this.tmpX;
             y = this.tmpY;
@@ -6196,8 +6266,6 @@ export class Live2DWebGLRenderer {
             const blinkSpreadX = 1 + (1 - Math.min(1, open)) * 0.18;
             x = boxCx + (x - boxCx) * blinkSpreadX + gazeX;
             y = boxCy + (y - boxCy) * blinkSquishY + gazeY;
-            const sideSign = isLeftPart ? 1 : -1;
-            x = boxCx + (x - boxCx) * (1 - Math.max(0, -axFlat * sideSign) * 0.09);
             this.applyHeadTransformInPlace(x, y, 0.76, 0.7, 0.05, true);
             x = this.tmpX;
             y = this.tmpY;
@@ -6211,8 +6279,6 @@ export class Live2DWebGLRenderer {
             y +=
               -lookY * eg.highlightSubY * anchors.eyeGazeScaleY +
               eyeJy * 2.2 * Math.max(0.55, anchors.eyeGazeScaleY);
-            const sideSign = isLeftPart ? 1 : -1;
-            x = boxCx + (x - boxCx) * (1 - Math.max(0, -axFlat * sideSign) * 0.09);
             this.applyHeadTransformInPlace(x, y, 0.75, 0.7, 0.05, true);
             x = this.tmpX;
             y = this.tmpY;
@@ -6231,8 +6297,6 @@ export class Live2DWebGLRenderer {
             this.rotate2DCosSinInPlace(x, y, boxCx, boxCy, partRotCos, partRotSin);
             x = this.tmpX + gazeX;
             y = this.tmpY + gazeY;
-            const sideSign = isLeftPart ? 1 : -1;
-            x = boxCx + (x - boxCx) * (1 - Math.max(0, -axFlat * sideSign) * 0.09);
             this.applyHeadTransformInPlace(x, y, 0.76, 0.7, 0.05, true);
             x = this.tmpX;
             y = this.tmpY;
@@ -6297,8 +6361,6 @@ export class Live2DWebGLRenderer {
             const lashWiggle = p.ParamLashWiggle * (this.renderConfig.lashWiggle ?? 1);
             y += lashWiggle * 3.0 * wingWeight;
             x += lashWiggle * 1.1 * wingWeight * (isLeftPart ? 1 : -1);
-            const sideSign = isLeftPart ? 1 : -1;
-            x = boxCx + (x - boxCx) * (1 - Math.max(0, -axFlat * sideSign) * 0.1);
             this.applyHeadTransformInPlace(x, y, 0.73, 0.69, 0.05, true);
             x = this.tmpX;
             y = this.tmpY;
@@ -6330,8 +6392,6 @@ export class Live2DWebGLRenderer {
             } else {
               y -= smile * 4.2 * arch;
             }
-            const sideSign = isLeftPart ? 1 : -1;
-            x = boxCx + (x - boxCx) * (1 - Math.max(0, -axFlat * sideSign) * 0.1);
             this.applyHeadTransformInPlace(x, y, 0.72, 0.68, 0.05, true);
             x = this.tmpX;
             y = this.tmpY;
@@ -6346,8 +6406,6 @@ export class Live2DWebGLRenderer {
             y +=
               (closeAmt * 11.0 * curve - wideAmt * 5.0 * curve) * anchors.eyeBlinkScale -
               smile * 1.8 * curve;
-            const sideSign = isLeftPart ? 1 : -1;
-            x = boxCx + (x - boxCx) * (1 - Math.max(0, -axFlat * sideSign) * 0.1);
             this.applyHeadTransformInPlace(x, y, 0.74, 0.7, 0.05, true);
             x = this.tmpX;
             y = this.tmpY;
@@ -6357,8 +6415,6 @@ export class Live2DWebGLRenderer {
             const smile = isLeftPart ? smileL : smileR;
             const arch = evalBezierPath1D(u, 0.1, 1.1, 1.1, 0.1);
             y += (0.55 - smile) * 6.0 * arch;
-            const sideSign = isLeftPart ? 1 : -1;
-            x = boxCx + (x - boxCx) * (1 - Math.max(0, -axFlat * sideSign) * 0.1);
             this.applyHeadTransformInPlace(x, y, 0.73, 0.69, 0.05, true);
             x = this.tmpX;
             y = this.tmpY;
@@ -6368,8 +6424,6 @@ export class Live2DWebGLRenderer {
             const open = isLeftPart ? openL : openR;
             const lidScaleY = 0.25 + Math.max(0.05, open) * 0.75;
             y = boxCy + (y - boxCy) * lidScaleY;
-            const sideSign = isLeftPart ? 1 : -1;
-            x = boxCx + (x - boxCx) * (1 - Math.max(0, -axFlat * sideSign) * 0.1);
             this.applyHeadTransformInPlace(x, y, 0.73, 0.69, 0.05, true);
             x = this.tmpX;
             y = this.tmpY;

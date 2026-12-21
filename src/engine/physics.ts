@@ -55,6 +55,17 @@ function outputIdsOf(specs: readonly PhysicsChainSpec[]): string[] {
   ];
 }
 
+function outputClampOf(specs: readonly PhysicsChainSpec[], id: string): number | undefined {
+  for (const spec of specs) {
+    for (const o of spec.outputs) {
+      if (o.param === id) return o.clamp;
+    }
+  }
+  return undefined;
+}
+
+const finiteOr = (v: number, fallback: number): number => (Number.isFinite(v) ? v : fallback);
+
 export class Live2DPhysicsEngine {
   private chainSpecs: readonly PhysicsChainSpec[] = DEFAULT_PHYSICS_CHAINS;
   private chains: MultiPendulumChain[] = DEFAULT_PHYSICS_CHAINS.map(
@@ -265,7 +276,12 @@ export class Live2DPhysicsEngine {
         if (!ahead) frame[id] = v;
         else if (id === 'ParamBustX' || id === 'ParamBustY')
           frame[id] = Math.max(-1, Math.min(1, v + (v - p) * ahead));
-        else frame[id] = extendSoft(p, v, ahead);
+        else {
+          const extrapolated = extendSoft(p, v, ahead);
+          const lim = outputClampOf(this.chainSpecs, id);
+          frame[id] =
+            lim !== undefined ? Math.max(-lim, Math.min(lim, extrapolated)) : extrapolated;
+        }
       }
     } else {
       // Drop the spring state too, so re-enabling starts from rest instead of a frozen jolt.
@@ -292,21 +308,27 @@ export class Live2DPhysicsEngine {
     externalForce?: PhysicsExternalForce
   ): void {
     if (!this.prevInitialized) {
-      this.prevAngleX = out.ParamAngleX;
-      this.prevAngleY = out.ParamAngleY;
-      this.prevBodyX = out.ParamBodyAngleX;
-      this.prevBodyZ = out.ParamBodyAngleZ;
-      this.prevBodyY = out.ParamBodyAngleY;
+      this.prevAngleX = finiteOr(out.ParamAngleX, 0);
+      this.prevAngleY = finiteOr(out.ParamAngleY, 0);
+      this.prevBodyX = finiteOr(out.ParamBodyAngleX, 0);
+      this.prevBodyZ = finiteOr(out.ParamBodyAngleZ, 0);
+      this.prevBodyY = finiteOr(out.ParamBodyAngleY, 0);
       this.rememberShift(out);
-      this.prevBreath = out.ParamBreath;
+      this.prevBreath = finiteOr(out.ParamBreath, 0.5);
       this.prevInitialized = true;
     }
-    const dAngleX = out.ParamAngleX - this.prevAngleX;
-    const dAngleY = out.ParamAngleY - this.prevAngleY;
+    const angleX = finiteOr(out.ParamAngleX, this.prevAngleX);
+    const angleY = finiteOr(out.ParamAngleY, this.prevAngleY);
+    const bodyX = finiteOr(out.ParamBodyAngleX, this.prevBodyX);
+    const bodyZ = finiteOr(out.ParamBodyAngleZ, this.prevBodyZ);
+    const bodyY = finiteOr(out.ParamBodyAngleY, this.prevBodyY);
+    const breath = finiteOr(out.ParamBreath, this.prevBreath);
+    const dAngleX = angleX - this.prevAngleX;
+    const dAngleY = angleY - this.prevAngleY;
     const vx = (this.headRangeX === 1 ? dAngleX : dAngleX * this.headRangeX) / dt;
     const vy = (this.headRangeY === 1 ? dAngleY : dAngleY * this.headRangeY) / dt;
-    const vbx = (out.ParamBodyAngleX - this.prevBodyX) / dt;
-    const vbz = (out.ParamBodyAngleZ - this.prevBodyZ) / dt;
+    const vbx = (bodyX - this.prevBodyX) / dt;
+    const vbz = (bodyZ - this.prevBodyZ) / dt;
     // How fast the body is shifting on each axis. Capped, so one bad tracker frame cannot throw the chest.
     for (let axis = 0; axis < 3; axis++) {
       const speed = (bodyShift(out, axis) - this.shiftWas[axis]) / dt;
@@ -408,9 +430,13 @@ export class Live2DPhysicsEngine {
       if (Math.abs(impulse) > peak) this.impulsePeak[spec.id] = Math.abs(impulse);
       if (spec.limit !== undefined) impulse = Math.max(-spec.limit, Math.min(spec.limit, impulse));
       const hairTuned = spec.tuning === 'hair';
-      const k = (spec.springs === 'user' ? config.hairStiffness : 1) * spec.stiffness;
+      const hairStiffness = Number.isFinite(config.hairStiffness)
+        ? Math.max(0, config.hairStiffness)
+        : 1;
+      const hairDamping = Number.isFinite(config.hairDamping) ? Math.max(0, config.hairDamping) : 1;
+      const k = (spec.springs === 'user' ? hairStiffness : 1) * spec.stiffness;
       const d =
-        (spec.springs === 'user' ? config.hairDamping : 1) *
+        (spec.springs === 'user' ? hairDamping : 1) *
         spec.damping *
         (hairTuned ? this.hairDampingScale : 1);
       this.chains[ci].stepInto(
@@ -430,13 +456,13 @@ export class Live2DPhysicsEngine {
     }
 
     this.stepBust(dt, out, config, vx, vy, vbx, vbz, extGravX, extGravY, extImpX, extImpY);
-    this.prevAngleX = out.ParamAngleX;
-    this.prevAngleY = out.ParamAngleY;
-    this.prevBodyX = out.ParamBodyAngleX;
-    this.prevBodyZ = out.ParamBodyAngleZ;
-    this.prevBodyY = out.ParamBodyAngleY;
+    this.prevAngleX = angleX;
+    this.prevAngleY = angleY;
+    this.prevBodyX = bodyX;
+    this.prevBodyZ = bodyZ;
+    this.prevBodyY = bodyY;
     this.rememberShift(out);
-    this.prevBreath = out.ParamBreath;
+    this.prevBreath = breath;
     for (const spec of this.chainSpecs) {
       for (const t of spec.move) {
         if (!t.param) continue;
@@ -481,8 +507,19 @@ export class Live2DPhysicsEngine {
     const soft = Number.isFinite(config.bustSoftness)
       ? Math.max(0.4, Math.min(2, config.bustSoftness))
       : 1;
-    const vby = (out.ParamBodyAngleY - this.prevBodyY) / dt;
-    const vBreath = (out.ParamBreath - this.prevBreath) / dt;
+    const bodyY = finiteOr(out.ParamBodyAngleY, this.prevBodyY);
+    const breath = finiteOr(out.ParamBreath, this.prevBreath);
+    const bodyZ = finiteOr(out.ParamBodyAngleZ, 0);
+    const safeVx = finiteOr(vx, 0);
+    const safeVy = finiteOr(vy, 0);
+    const safeVbx = finiteOr(vbx, 0);
+    const safeVbz = finiteOr(vbz, 0);
+    const safeExtGravX = finiteOr(extGravX, 0);
+    const safeExtGravY = finiteOr(extGravY, 0);
+    const safeExtImpX = finiteOr(extImpX, 0);
+    const safeExtImpY = finiteOr(extImpY, 0);
+    const vby = (bodyY - this.prevBodyY) / dt;
+    const vBreath = (breath - this.prevBreath) / dt;
 
     const kY = 150 / (soft * soft);
     const kX = 118 / (soft * soft);
@@ -492,8 +529,8 @@ export class Live2DPhysicsEngine {
     // shifting up or toward the viewer) leaves it low, which is +y; swinging toward +x (the body
     // turning, rolling or shifting sideways) leaves it toward -x.
     const [shiftX, shiftY, shiftZ] = this.shiftSpeed;
-    let fy = vby * 2.7 + vBreath * 13 + vy * 0.3 + shiftY * 18 + shiftZ * 11 + extImpY * 22;
-    let fx = -vbx * 1.45 - vbz * 1.8 - vx * 0.25 - shiftX * 16 - extImpX * 18;
+    let fy = vby * 2.7 + vBreath * 13 + safeVy * 0.3 + shiftY * 18 + shiftZ * 11 + safeExtImpY * 22;
+    let fx = -safeVbx * 1.45 - safeVbz * 1.8 - safeVx * 0.25 - shiftX * 16 - safeExtImpX * 18;
     // Clamp tracker spikes so a single noisy frame can't fling the mesh.
     const fyMax = kY * 1.4;
     const fxMax = kX * 1.4;
@@ -501,8 +538,8 @@ export class Live2DPhysicsEngine {
     fx = fx > fxMax ? fxMax : fx < -fxMax ? -fxMax : fx;
 
     // Static gravity sag in the rolled body frame (local gravity gains a +X component).
-    const targetX = (out.ParamBodyAngleZ / 12) * 0.22 + extGravX * 0.26;
-    const targetY = extGravY * 0.16;
+    const targetX = (bodyZ / 12) * 0.22 + safeExtGravX * 0.26;
+    const targetY = safeExtGravY * 0.16;
 
     const steps = dt > 0.025 ? 2 : 1;
     const h = dt / steps;

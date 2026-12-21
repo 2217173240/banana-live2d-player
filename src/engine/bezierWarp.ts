@@ -180,6 +180,10 @@ export class MultiPendulumChain {
     for (let i = 0; i < this.nodes.length; i++) {
       const cfg = this.configs[i];
       const st = this.nodes[i];
+      if (!Number.isFinite(st.vel) || !Number.isFinite(st.angle)) {
+        st.vel = 0;
+        st.angle = 0;
+      }
       st.prevAngle = st.angle;
 
       // Coupled restoring force toward parent + inertial lag from parent acceleration
@@ -233,7 +237,8 @@ export class OneEuroFilter {
   }
 
   private alpha(cutoff: number, dt: number): number {
-    const tau = 1 / (2 * Math.PI * cutoff);
+    const safeCutoff = Math.max(1e-4, cutoff);
+    const tau = 1 / (2 * Math.PI * safeCutoff);
     return 1 / (1 + tau / Math.max(0.001, dt));
   }
 
