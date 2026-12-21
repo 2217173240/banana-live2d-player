@@ -205,7 +205,9 @@ export function hairKeyformOffset(
     y = (v - V0) / STEP,
     xs = Math.abs(u) / STEP;
   const measured = read(k.turn, NU, x, y);
-  const own = k.dome ? domeTurn(k.dome, onLimb ? Math.sign(u * sg) * 1e3 : u * sg, v) : measured;
+  const own = k.dome
+    ? domeTurn(k.dome, onLimb ? (u * sg < 0 ? -1 : 1) * 1e3 : u * sg, v)
+    : measured;
   const level = round ? roundTurn(u * sg, v, own) : own;
   const pitched = read(up ? k.up : k.down, HALF, xs, y);
   // A dome keeps what pitch adds to the measured turn.
@@ -216,7 +218,9 @@ export function hairKeyformOffset(
       // The face's far edge travels less looking up, so the far lock draws in to stay beside it.
       const f = Math.max(0, Math.min(1, (u * sg - 0.2) / 0.9));
       const keep = upKeep * (1 - 0.4 * f * f * (3 - 2 * f));
-      bothU = roundTurn(u * sg, v, corner / keep) * keep;
+      const rt = Math.max(0, Math.min(1, (v - 0.3) / 0.9));
+      bothU =
+        keep >= 1e-6 ? roundTurn(u * sg, v, corner / keep) * keep : corner * rt * rt * (3 - 2 * rt);
     } else {
       // The head goes with the crown; hanging lengths below the jaw keep the measured corner.
       const h = Math.max(0, Math.min(1, (v + 0.6) / 1.4));

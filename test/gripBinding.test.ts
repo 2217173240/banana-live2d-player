@@ -76,6 +76,8 @@ test('a grip between authored vertices follows the target exactly and leaves the
   const uBreaks = gripAxisBreaks([0, 0.1, 0.3, 1], 3, 400, 200, root[0], grip[0]);
   const vBreaks = gripAxisBreaks(null, 2, 200, 240, root[1], grip[1]);
   assert.deepEqual(gripAxisBreaks(null, 2, 0, 100, 50, 100), [0, 0.5, 1]);
+  assert.deepEqual(gripAxisBreaks(null, 2, 10, 0, 10, 15), [0, 0.5, 1]);
+  assert.deepEqual(gripAxisBreaks([0, 0.4, 1], 2, 10, -5, 10, 15), [0, 0.4, 1]);
   assert.ok(uBreaks.includes(0.1) && uBreaks.includes(0.3) && vBreaks.includes(0.5));
   const positions = new Float32Array(
     vBreaks.flatMap((v) => uBreaks.flatMap((u) => [400 + 200 * u, 200 + 240 * v]))

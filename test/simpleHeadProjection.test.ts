@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import { parseRigManifest } from '../src/characters/parseRig.ts';
 import { createHead9AxisDeformerState } from '../src/engine/head9Axis.ts';
+import { HAIR_KEYFORMS, hairKeyformOffset } from '../src/engine/hairKeyforms.ts';
 import { Role, type RigRole } from '../src/engine/rigRoles.ts';
 import {
   projectSimpleHeadPoint,
@@ -523,7 +525,7 @@ describe('simpleHeadProjection', () => {
       raw.applyNeckDeformInPlace(neckX + 12, collarY - neckSpan * (1 + eps));
       expect(Math.hypot(raw.tmpX - xBelow, raw.tmpY - yBelow)).toBeLessThan(0.05);
 
-      // 4. Upper-neck roll lag === 0.0° at Az = ±30° (overTab = 0.4)
+      // 4. Upper-neck roll tracks the curvature-bounded cap at Az = ±30° (overTab = 0.4)
       for (const az of [-30, 30]) {
         const rollParams: ParamValues = {
           ...createDefaultParams(),
@@ -537,7 +539,9 @@ describe('simpleHeadProjection', () => {
         const ay = r.tmpY as number;
         r.applyNeckDeformInPlace(neckX + 20, topY);
         const neckRoll = Math.atan2((r.tmpY as number) - ay, (r.tmpX as number) - ax);
-        const expectedTotalRoll = (r.fBodyRollAtHead as number) + (r.fHeadOwnRoll as number);
+        const headOwnRoll = r.fHeadOwnRoll as number;
+        const cap = Math.min(Math.abs(headOwnRoll), 0.18 * ((r.fNeckSpan as number) / 24));
+        const expectedTotalRoll = (r.fBodyRollAtHead as number) + (headOwnRoll < 0 ? -cap : cap);
         expect(Math.abs(neckRoll - expectedTotalRoll), `${fixture.name} Az=${az}`).toBeLessThan(
           1e-9
         );
@@ -634,5 +638,282 @@ describe('simpleHeadProjection', () => {
     fh.raw.deformPart(bangs, params, fh.anchors);
     fh.raw.deformPart(side, params, fh.anchors);
     expect(Array.from(bangs.deformedPositions)).toEqual(Array.from(side.deformedPositions));
+  });
+
+  it('keeps compact-neck Jacobian positive, C^1 across neckT=1, and tucks the far-cheek backing tab inside face_base', () => {
+    const compact = RIG_FIXTURES[1]; // ai-mistral: hits fNeckSpan = 24 clamp with wide neck_shadow
+    const neckX = compact.neckPivot[0];
+    const eps = 1e-3;
+
+    // 1. Positive Jacobian determinant across fNeckSpan=24, |lx| <= 80, Ay in [-30, 30], Az in [-30, 30]
+    let minDet = Infinity;
+    for (const ax of [-30, 0, 30]) {
+      for (const ay of [-30, 0, 30]) {
+        for (const az of [-30, 30]) {
+          const { raw } = createRendererHarness(compact, {
+            ...createDefaultParams(),
+            ParamAngleX: ax,
+            ParamAngleY: ay,
+            ParamAngleZ: az,
+          });
+          expect(raw.fNeckSpan).toBe(24);
+          const collarY = raw.fNeckCollarY as number;
+          for (const t of [0.2, 0.5, 0.7, 1.0, 1.2, 1.38]) {
+            const y = collarY - t * 24;
+            for (const lx of [-80, -40, 0, 40, 80]) {
+              const x = neckX + lx;
+              raw.applyNeckDeformInPlace(x - eps, y);
+              const x0 = raw.tmpX as number;
+              const y0 = raw.tmpY as number;
+              raw.applyNeckDeformInPlace(x + eps, y);
+              const dxdx = ((raw.tmpX as number) - x0) / (2 * eps);
+              const dydx = ((raw.tmpY as number) - y0) / (2 * eps);
+              raw.applyNeckDeformInPlace(x, y - eps);
+              const x1 = raw.tmpX as number;
+              const y1 = raw.tmpY as number;
+              raw.applyNeckDeformInPlace(x, y + eps);
+              const dxdy = ((raw.tmpX as number) - x1) / (2 * eps);
+              const dydy = ((raw.tmpY as number) - y1) / (2 * eps);
+              const det = dxdx * dydy - dydx * dxdy;
+              minDet = Math.min(minDet, det);
+              expect(det, `Ax=${ax} Ay=${ay} Az=${az} t=${t} lx=${lx}`).toBeGreaterThan(0);
+            }
+          }
+        }
+      }
+    }
+    expect(minDet).toBeGreaterThan(0.15);
+
+    // 2. C^1 slope continuity across neckT = 1.0
+    const { raw: rollRaw } = createRendererHarness(compact, {
+      ...createDefaultParams(),
+      ParamAngleZ: 30,
+    });
+    const cy = rollRaw.fNeckCollarY as number;
+    const ns = rollRaw.fNeckSpan as number;
+    const dY = (t: number) => {
+      rollRaw.applyNeckDeformInPlace(neckX + 40, cy - (t - eps) * ns);
+      const yA = rollRaw.tmpY as number;
+      rollRaw.applyNeckDeformInPlace(neckX + 40, cy - (t + eps) * ns);
+      return ((rollRaw.tmpY as number) - yA) / (2 * eps * ns);
+    };
+    expect(Math.abs(dY(1 - 0.01) - dY(1 + 0.01))).toBeLessThan(0.05);
+
+    // 3. Far-cheek backing tab (overTab > 0) stays behind face_base's turned far edge
+    for (const ax of [-30, 30]) {
+      const { raw } = createRendererHarness(compact, {
+        ...createDefaultParams(),
+        ParamAngleX: ax,
+      });
+      const farFaceX = ax > 0 ? 523 + 127 : 523;
+      const farNsX = ax > 0 ? 539 + 106 : 539;
+      raw.skullRole = Role.FACE_BASE;
+      raw.applyHeadTransformInPlace(farFaceX, 261, 0, 0, 0);
+      const liveFaceX = raw.tmpX as number;
+      raw.applyNeckDeformInPlace(farNsX + (ax / 30) * 4.5, 261);
+      const liveNsX = raw.tmpX as number;
+      const clearance = ax > 0 ? liveFaceX - liveNsX : liveNsX - liveFaceX;
+      expect(clearance, `Ax=${ax}`).toBeGreaterThan(2);
+    }
+  });
+
+  it('guards non-finite yaw/pitch, refreshes hoisted eyeSpan cache, handles skirt C^1 hem, and hairKeyforms edge cases', () => {
+    const out: [number, number] = [0, 0];
+    const restOut: [number, number] = [0, 0];
+    projectSimpleHeadPoint(480, 260, 432, 314, 79.4, NaN, Infinity, 0.24, out);
+    projectSimpleHeadPoint(480, 260, 432, 314, 79.4, 0, 0, 0.24, restOut);
+    expect(out).toEqual(restOut);
+
+    // Cache invalidates if eye centers change (even with in-place array mutation)
+    const mutable = {
+      eyeLCenter: [480, 230] as [number, number],
+      eyeRCenter: [400, 230] as [number, number],
+    };
+    expect(resolveSimpleHeadSpan(mutable)).toBeCloseTo(80, 10);
+    mutable.eyeLCenter[0] = 450;
+    expect(resolveSimpleHeadSpan(mutable)).toBeCloseTo(50, 10);
+
+    // Skirt svRaw > 1 continuation matches C^1 derivative of cubic Bezier at sv = 1 (zero breath flare)
+    const fixture = RIG_FIXTURES[0];
+    const skirtParams: ParamValues = {
+      ...createDefaultParams(),
+      ParamSkirtSway: 0.7,
+      ParamSkirtSway2: 0.4,
+      ParamBreath: 0,
+    };
+    const { raw, anchors } = createRendererHarness(fixture, skirtParams);
+    raw.hasSkirtSway2 = true;
+    const skirtAnchors = {
+      ...anchors,
+      hasSkirtBounds: true,
+      skirtX: 300,
+      skirtY: 500,
+      skirtW: 200,
+      skirtH: 200,
+    };
+    raw.prepareFrameKinematics(skirtParams, raw.manifest, skirtAnchors, 0, true);
+    const eps = 1e-4;
+    const sampleSkirt = (su: number, svRaw: number) => {
+      const x = skirtAnchors.skirtX + su * skirtAnchors.skirtW;
+      const y = skirtAnchors.skirtY + svRaw * skirtAnchors.skirtH;
+      const part = makePart(
+        Role.CLOTH_SWAY,
+        {
+          x: skirtAnchors.skirtX,
+          y: skirtAnchors.skirtY,
+          w: skirtAnchors.skirtW,
+          h: skirtAnchors.skirtH * 1.5,
+        },
+        0,
+        new Float32Array([x, y])
+      );
+      raw.deformPart(part, skirtParams, skirtAnchors);
+      return [part.deformedPositions[0] - x, part.deformedPositions[1] - y];
+    };
+    const su = 0.75;
+    const dBelow = sampleSkirt(su, 1 - eps);
+    const d1 = sampleSkirt(su, 1);
+    const dAbove = sampleSkirt(su, 1 + eps);
+    const slopeBelowX = (d1[0] - dBelow[0]) / eps;
+    const slopeBelowY = (d1[1] - dBelow[1]) / eps;
+    const slopeAboveX = (dAbove[0] - d1[0]) / eps;
+    const slopeAboveY = (dAbove[1] - d1[1]) / eps;
+    expect(Math.abs(slopeAboveX - slopeBelowX)).toBeLessThan(0.5);
+    expect(Math.abs(slopeAboveY - slopeBelowY)).toBeLessThan(0.5);
+
+    // hairKeyforms: onLimb at u = 0 avoids Math.sign(0) jump, and subnormal upKeep stays finite
+    const h0 = { du: 0, dv: 0 };
+    const hPos = { du: 0, dv: 0 };
+    hairKeyformOffset(HAIR_KEYFORMS.side, 0, 0.2, 1, 0, h0, true);
+    hairKeyformOffset(HAIR_KEYFORMS.side, 1e-6, 0.2, 1, 0, hPos, true);
+    expect(h0.du).toBeGreaterThan(0.5);
+    expect(h0.du).toBeCloseTo(hPos.du, 5);
+
+    const hSub = { du: 0, dv: 0 };
+    const hZero = { du: 0, dv: 0 };
+    hairKeyformOffset(HAIR_KEYFORMS.side, 0.8, 0.6, 1, 1, hSub, false, true, 1e-320);
+    hairKeyformOffset(HAIR_KEYFORMS.side, 0.8, 0.6, 1, 1, hZero, false, true, 0);
+    expect(Number.isFinite(hSub.du)).toBe(true);
+    expect(Number.isFinite(hSub.dv)).toBe(true);
+    expect(Math.abs(hSub.du)).toBeLessThan(10);
+    expect(Number.isFinite(hZero.du)).toBe(true);
+  });
+
+  it('deletes pending GL handles on mid-part load throw and clears getManifest() on context loss', async () => {
+    const deleted = { tex: 0, buf: 0, vao: 0 };
+    let bufferCalls = 0;
+    const listeners = new Map<string, (e: { preventDefault: () => void }) => void>();
+    const gl: Record<string, (...args: unknown[]) => unknown> = {
+      createShader: () => ({}),
+      getShaderParameter: () => true,
+      createProgram: () => ({}),
+      getProgramParameter: () => true,
+      shaderSource() {},
+      compileShader() {},
+      deleteShader() {},
+      attachShader() {},
+      linkProgram() {},
+      getUniformLocation: () => ({}),
+      getParameter: () => 4096,
+      getExtension: () => null,
+      useProgram() {},
+      uniform1i() {},
+      uniform1f() {},
+      uniform2f() {},
+      uniform2fv() {},
+      uniform3f() {},
+      uniform4f() {},
+      enable() {},
+      disable() {},
+      blendFunc() {},
+      colorMask() {},
+      pixelStorei() {},
+      activeTexture() {},
+      bindTexture() {},
+      texParameteri() {},
+      texParameterf() {},
+      texImage2D() {},
+      generateMipmap() {},
+      bindVertexArray() {},
+      bindBuffer() {},
+      bufferData() {},
+      enableVertexAttribArray() {},
+      vertexAttribPointer() {},
+      createTexture: () => ({ kind: 'tex' }),
+      createBuffer: () => {
+        bufferCalls++;
+        if (bufferCalls === 3) throw new Error('OOM buffer');
+        return { kind: 'buf', id: bufferCalls };
+      },
+      createVertexArray: () => ({ kind: 'vao' }),
+      deleteTexture: () => {
+        deleted.tex++;
+      },
+      deleteBuffer: () => {
+        deleted.buf++;
+      },
+      deleteVertexArray: () => {
+        deleted.vao++;
+      },
+      isContextLost: () => false,
+    };
+    const canvas = {
+      width: 512,
+      height: 512,
+      clientWidth: 512,
+      clientHeight: 512,
+      getContext: () => gl,
+      addEventListener(name: string, fn: (e: { preventDefault: () => void }) => void) {
+        listeners.set(name, fn);
+      },
+      removeEventListener() {},
+      ownerDocument: { defaultView: { devicePixelRatio: 1 } },
+    } as unknown as HTMLCanvasElement;
+    const renderer = new Live2DWebGLRenderer(canvas, {
+      loadImage: async () =>
+        ({ width: 16, height: 16, naturalWidth: 16, naturalHeight: 16 }) as HTMLImageElement,
+    });
+    const manifest = parseRigManifest(
+      {
+        schema: 2,
+        modelName: 'test',
+        version: '1.0.0',
+        canvasWidth: 512,
+        canvasHeight: 512,
+        headPivot: [256, 200],
+        neckPivot: [256, 250],
+        eyeLCenter: [290, 160],
+        eyeRCenter: [222, 160],
+        mouthCenter: [256, 190],
+        bust: false,
+        parts: [
+          {
+            id: 'face_base',
+            name: 'face_base',
+            group: 'face',
+            role: Role.FACE_BASE,
+            zIndex: 1,
+            pivot: [256, 200],
+            meshCols: 2,
+            meshRows: 2,
+            src: './parts/face_base.png',
+            bounds: { x: 200, y: 120, w: 112, h: 120 },
+            visible: true,
+            opacity: 1,
+          },
+        ],
+      },
+      'test' as never
+    );
+    await expect(renderer.loadRig(manifest)).rejects.toThrow('OOM buffer');
+    expect(deleted.tex).toBe(1);
+    expect(deleted.buf).toBe(2);
+
+    // Context loss clears renderer.getManifest()
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any -- checking context-lost cleanup
+    (renderer as any).manifest = manifest;
+    expect(renderer.getManifest()).not.toBeNull();
+    listeners.get('webglcontextlost')?.({ preventDefault() {} });
+    expect(renderer.getManifest()).toBeNull();
   });
 });

@@ -75,6 +75,10 @@ export function simpleHeadLayerDepth(role: RigRole): number {
   }
 }
 
+let cachedSpanDx = NaN;
+let cachedSpanDy = NaN;
+let cachedSpanValue = DEFAULT_EYE_SPAN;
+
 /** Clamped eye span (px) used to normalize non-`faceTurn` head projection. */
 export function resolveSimpleHeadSpan(
   manifest: Pick<RigManifest, 'eyeLCenter' | 'eyeRCenter'> | null | undefined
@@ -82,9 +86,20 @@ export function resolveSimpleHeadSpan(
   if (!manifest) return DEFAULT_EYE_SPAN;
   const dx = manifest.eyeLCenter[0] - manifest.eyeRCenter[0];
   const dy = manifest.eyeLCenter[1] - manifest.eyeRCenter[1];
+  if (dx === cachedSpanDx && dy === cachedSpanDy) return cachedSpanValue;
   const span = Math.sqrt(dx * dx + dy * dy);
-  if (!Number.isFinite(span) || span <= 0) return DEFAULT_EYE_SPAN;
-  return span < MIN_EYE_SPAN ? MIN_EYE_SPAN : span > MAX_EYE_SPAN ? MAX_EYE_SPAN : span;
+  const clamped =
+    !Number.isFinite(span) || span <= 0
+      ? DEFAULT_EYE_SPAN
+      : span < MIN_EYE_SPAN
+        ? MIN_EYE_SPAN
+        : span > MAX_EYE_SPAN
+          ? MAX_EYE_SPAN
+          : span;
+  cachedSpanDx = dx;
+  cachedSpanDy = dy;
+  cachedSpanValue = clamped;
+  return clamped;
 }
 
 /**
@@ -102,8 +117,10 @@ export function projectSimpleHeadPoint(
   depthZ: number,
   out: [number, number] | Float32Array
 ): void {
-  const clampedYaw = yaw < -1 ? -1 : yaw > 1 ? 1 : yaw;
-  const clampedPitch = pitch < -1 ? -1 : pitch > 1 ? 1 : pitch;
+  const safeYaw = Number.isFinite(yaw) ? yaw : 0;
+  const safePitch = Number.isFinite(pitch) ? pitch : 0;
+  const clampedYaw = safeYaw < -1 ? -1 : safeYaw > 1 ? 1 : safeYaw;
+  const clampedPitch = safePitch < -1 ? -1 : safePitch > 1 ? 1 : safePitch;
   const u = (x - x0) / span;
   const v = (y - y0) / span;
   const u2 = u * u;

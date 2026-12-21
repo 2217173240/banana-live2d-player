@@ -45,6 +45,7 @@ export function gripAxisBreaks(
   grip: number
 ): number[] {
   const points = new Set(breaks ?? Array.from({ length: count + 1 }, (_, i) => i / count));
+  if (!(length > 0)) return [...points].sort((a, b) => a - b);
   points.add(clamp01((pivot - start) / length));
   points.add(clamp01((grip - start) / length));
   return [...points].sort((a, b) => a - b);

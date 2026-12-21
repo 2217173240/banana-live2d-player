@@ -1065,6 +1065,8 @@ function parsePhysics(raw: unknown): PhysicsChainSpec[] | null {
       message: `"physics.fps": expected 30..120 steps per second, got ${JSON.stringify(raw.fps)}`,
     });
   }
+  const fps = typeof raw.fps === 'number' && raw.fps >= 30 && raw.fps <= 120 ? raw.fps : 60;
+  const maxEffectiveStiffness = 2 * fps * fps;
   const chains: PhysicsChainSpec[] = [];
   const ids = new Set<string>();
   const writtenBy = new Map<string, string>();
@@ -1113,8 +1115,8 @@ function parsePhysics(raw: unknown): PhysicsChainSpec[] | null {
             throw new Error(`Invalid "${nf}.stiffness": expected > 0, got ${n.stiffness}`);
           if (n.damping < 0)
             throw new Error(`Invalid "${nf}.damping": expected >= 0, got ${n.damping}`);
-          if (n.reaction < 0)
-            throw new Error(`Invalid "${nf}.reaction": expected >= 0, got ${n.reaction}`);
+          if (n.reaction < 0 || n.reaction > 50)
+            throw new Error(`Invalid "${nf}.reaction": expected 0..50, got ${n.reaction}`);
           nodes.push(n);
         });
       });
@@ -1154,6 +1156,24 @@ function parsePhysics(raw: unknown): PhysicsChainSpec[] | null {
       };
       const stiffness = mult('stiffness');
       const damping = mult('damping');
+      if (stiffness > 0 && damping > 0) {
+        nodes.forEach((n, ni) => {
+          const effK = (n.stiffness * stiffness) / Math.max(0.35, n.length);
+          if (!(effK < maxEffectiveStiffness)) {
+            chainIssues.push({
+              path: `${label}.nodes[${ni}].stiffness`,
+              message: `effective stiffness ${effK.toFixed(1)} must be < ${maxEffectiveStiffness} at ${fps} fps`,
+            });
+          }
+          const effDamp = n.damping * damping;
+          if (!(effDamp <= 60)) {
+            chainIssues.push({
+              path: `${label}.nodes[${ni}].damping`,
+              message: `effective damping ${effDamp.toFixed(1)} must be <= 60`,
+            });
+          }
+        });
+      }
       const intensity = rawChain.intensity ?? 'none';
       if (typeof intensity !== 'string' || !PHYSICS_INTENSITIES.has(intensity)) {
         chainIssues.push({
@@ -1225,7 +1245,14 @@ function parsePhysics(raw: unknown): PhysicsChainSpec[] | null {
               param: def.id,
               node: nodeIndex as number,
             };
-            if (o.clamp !== undefined) out.clamp = asNumber(o.clamp, `${of}.clamp`);
+            if (o.clamp !== undefined) {
+              const clamp = asNumber(o.clamp, `${of}.clamp`);
+              if (!(clamp > 0))
+                throw new Error(
+                  `Invalid "${of}.clamp": expected > 0, got ${JSON.stringify(o.clamp)}`
+                );
+              out.clamp = clamp;
+            }
             outputs.push(out);
           });
         });
