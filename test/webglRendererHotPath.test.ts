@@ -171,7 +171,8 @@ const turnedParams: ParamValues = {
 describe('Live2DWebGLRenderer hot-path hoisting and SkullSurface.evalEdgesAt', () => {
   it('produces bit-identical vertex coordinates across neutral, turned, drape, headAnchor, CAT_EAR, and neckJoin roles', () => {
     const neutralParams = createDefaultParams();
-    // Exact IEEE 754 float32 bit patterns recorded from the pre-optimization renderer (upstream/main d06df5f).
+    // Exact IEEE 754 float32 bit patterns: body/prop/faceTurn cases match upstream/main d06df5f;
+    // the 11 non-faceTurn head-projected cases reflect the shared dome projection (simpleHeadProjection.ts).
     const cases: Array<
       [
         string,
@@ -270,8 +271,8 @@ describe('Live2DWebGLRenderer hot-path hoisting and SkullSurface.evalEdgesAt', (
         {},
         makePart(Role.TWINTAIL, { sideSign: 1 }),
         [
-          0x426f3cc0, 0x4264e303, 0x42d3f5c8, 0x4292249d, 0x42fffd96, 0x42c14c4f, 0x42972594,
-          0x42ac2f44,
+          0x425ec37d, 0x426e378f, 0x42d3c5d8, 0x42982a3a, 0x42ff7551, 0x42c74a02, 0x42930c62,
+          0x42b18a1e,
         ],
       ],
       [
@@ -280,8 +281,8 @@ describe('Live2DWebGLRenderer hot-path hoisting and SkullSurface.evalEdgesAt', (
         {},
         makePart(Role.BUTTERFLY, { sideSign: -1 }),
         [
-          0x426de25b, 0x4268e680, 0x42c5e43f, 0x4294a36c, 0x430a25c8, 0x42c9119e, 0x4293357a,
-          0x42b1ed40,
+          0x425cb6c4, 0x426e940c, 0x42c52518, 0x42993fbd, 0x430939f5, 0x42cd76bc, 0x428ee13a,
+          0x42b5b95a,
         ],
       ],
       [
@@ -305,8 +306,8 @@ describe('Live2DWebGLRenderer hot-path hoisting and SkullSurface.evalEdgesAt', (
         {},
         makePart(Role.HEAD_FIN, { sideSign: -1 }),
         [
-          0x42748df7, 0x4258ae5e, 0x42c43bfb, 0x4294720a, 0x43081410, 0x42c93c23, 0x4294036c,
-          0x42b01985,
+          0x4261a6b3, 0x425dbe70, 0x42c254de, 0x4298b0fd, 0x43087edd, 0x42cdcb02, 0x428d5dca,
+          0x42b35f45,
         ],
       ],
       [
@@ -315,8 +316,8 @@ describe('Live2DWebGLRenderer hot-path hoisting and SkullSurface.evalEdgesAt', (
         {},
         makePart(Role.MAID_HEADDRESS, { isBowHead: true, sideSign: 0 }),
         [
-          0x427ddc11, 0x42680416, 0x42c9699d, 0x4297e979, 0x4307d4db, 0x42d7b8bc, 0x4296718d,
-          0x42b1d710,
+          0x426f6b5e, 0x42693c7f, 0x42c9bdcd, 0x429a4bd4, 0x4307dcbf, 0x42da140b, 0x4292f34f,
+          0x42b352f6,
         ],
       ],
       [
@@ -325,8 +326,8 @@ describe('Live2DWebGLRenderer hot-path hoisting and SkullSurface.evalEdgesAt', (
         {},
         makePart(Role.MAID_HEADDRESS, { isBowHead: true, sideSign: -1 }),
         [
-          0x427ddc11, 0x42680416, 0x42cb0a68, 0x4298205a, 0x430a5956, 0x42d3cc2e, 0x4296718d,
-          0x42b1d710,
+          0x426f6b5e, 0x42693c7f, 0x42cb742f, 0x429a87d9, 0x430a3d67, 0x42d61783, 0x4292f34f,
+          0x42b352f6,
         ],
       ],
       [
@@ -335,8 +336,8 @@ describe('Live2DWebGLRenderer hot-path hoisting and SkullSurface.evalEdgesAt', (
         {},
         makePart(Role.MAID_HEADDRESS, { isBowHead: false, sideSign: 0 }),
         [
-          0x4280ac3f, 0x425f34b9, 0x42ca1341, 0x429740e6, 0x430820d5, 0x42d5d123, 0x429554c7,
-          0x42af5186,
+          0x427333e8, 0x42607efa, 0x42ca6f0e, 0x4299a511, 0x43082620, 0x42d82b49, 0x4291af56,
+          0x42b0c43a,
         ],
       ],
       [
@@ -345,8 +346,8 @@ describe('Live2DWebGLRenderer hot-path hoisting and SkullSurface.evalEdgesAt', (
         {},
         makePart(Role.EYE_STARRY, { sideSign: 1 }),
         [
-          0x42a6c7f0, 0x428b7891, 0x42ce41de, 0x429d862d, 0x42f50c7f, 0x42b9f5e1, 0x42b3ec44,
-          0x42ab7e52,
+          0x42a10ec0, 0x428ccb32, 0x42cbca17, 0x429f9f51, 0x42f38c30, 0x42bc4bd0, 0x42afcb44,
+          0x42ad3210,
         ],
       ],
       [
@@ -355,8 +356,8 @@ describe('Live2DWebGLRenderer hot-path hoisting and SkullSurface.evalEdgesAt', (
         {},
         makePart(Role.BROW, { sideSign: 1 }),
         [
-          0x427dea56, 0x427a2550, 0x42cdb289, 0x4298e82d, 0x430e67fb, 0x42c8cfda, 0x429d6dee,
-          0x42b8354a,
+          0x4268b62d, 0x427a108f, 0x42cb316c, 0x429acbc5, 0x430ce281, 0x42ca98d2, 0x429760ee,
+          0x42b940ac,
         ],
       ],
       [
@@ -365,8 +366,8 @@ describe('Live2DWebGLRenderer hot-path hoisting and SkullSurface.evalEdgesAt', (
         {},
         makePart(Role.BROW, { sideSign: -1 }),
         [
-          0x42813b89, 0x427101a0, 0x42ce4197, 0x4298e884, 0x430d44da, 0x42cd60d2, 0x429c5618,
-          0x42b55915,
+          0x426db2fb, 0x427107a9, 0x42cbc823, 0x429acdf1, 0x430bcd4d, 0x42cf3035, 0x429621bc,
+          0x42b65b19,
         ],
       ],
       [
@@ -375,8 +376,8 @@ describe('Live2DWebGLRenderer hot-path hoisting and SkullSurface.evalEdgesAt', (
         {},
         makePart(Role.AHOGE, { sideSign: 1 }),
         [
-          0x429087d1, 0x424f9952, 0x42cd2a16, 0x429a87c5, 0x4302f7c7, 0x42e1a884, 0x42925212,
-          0x42a8e61d,
+          0x4286d343, 0x424e70fc, 0x42c942ef, 0x429b5d4c, 0x43011873, 0x42e29425, 0x4289c9a4,
+          0x42a89aa3,
         ],
       ],
       [
@@ -385,8 +386,8 @@ describe('Live2DWebGLRenderer hot-path hoisting and SkullSurface.evalEdgesAt', (
         {},
         makePart(Role.PROP_HEAD, { sideSign: 1 }),
         [
-          0x4288e36a, 0x425a6e91, 0x42d141a4, 0x4296917d, 0x430b4dcd, 0x42d3c8c2, 0x429cb425,
-          0x42ace8e1,
+          0x4278ff09, 0x425805e4, 0x42ccb4c3, 0x42973455, 0x43091f2a, 0x42d47136, 0x4293d21c,
+          0x42ac8883,
         ],
       ],
       [
