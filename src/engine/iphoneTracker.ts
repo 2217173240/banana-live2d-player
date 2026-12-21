@@ -7,7 +7,7 @@ import type {
   TrackingTelemetry,
 } from '../types/live2d.ts';
 import { OneEuroFilter } from './bezierWarp.ts';
-import { fineMouthFromTracking, mouthOpenWithTongue, tongueFromTracking } from './trackingMouth.ts';
+import { fineMouthFromTracking, tongueFromTracking } from './trackingMouth.ts';
 import { computeArkitMouthCheekParams } from './arkitMouthCheek.ts';
 
 export interface IPhoneEyeVector {
@@ -837,7 +837,7 @@ export class IPhoneVtsTracker {
       mirror: config.mirror,
     });
     const tongueOut = tongueFromTracking(bs.tongueOut ?? 0, mouthSens);
-    const mouthOpenY = mouthOpenWithTongue(mouthCheek.mouthOpenY, tongueOut);
+    const mouthOpenY = mouthCheek.mouthOpenY;
     const fineMouth = fineMouthFromTracking(bs, 'iphone', mouthSens, screenRightSign);
 
     const target: Partial<ParamValues> = {

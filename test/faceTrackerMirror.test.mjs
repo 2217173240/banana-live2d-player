@@ -1696,7 +1696,7 @@ test('mapIphoneBodyPosition and IPhoneVtsTracker.step align 6DoF X/Y/Z with VTS 
   assert.equal(tracker.calibration.posZ, -3.2);
 });
 
-test('IPhoneVtsTracker maps ARKit tongueOut with deadzone, mouth-open coupling, and mirror invariance while WebcamFaceTracker leaves it untouched', () => {
+test('IPhoneVtsTracker maps ARKit tongueOut independently of jawOpen with deadzone and mirror invariance while WebcamFaceTracker leaves it untouched', () => {
   function runIphoneTongue(tongueOut, mirror, jawOpen = 0) {
     const tracker = new IPhoneVtsTracker();
     tracker.status = { ...tracker.getStatus(), connected: true, receiving: true };
@@ -1725,7 +1725,7 @@ test('IPhoneVtsTracker maps ARKit tongueOut with deadzone, mouth-open coupling, 
   assert.equal(quiet.params.ParamMouthTongueOut, 0);
   assert.equal(quiet.params.ParamMouthOpenY, 0);
 
-  // Active tongueOut: drives ParamMouthTongueOut symmetrically across mirror toggle and opens mouth slightly
+  // Active tongueOut: drives ParamMouthTongueOut symmetrically across mirror toggle without forcing ParamMouthOpenY
   const mirrored = runIphoneTongue(0.85, true, 0);
   const direct = runIphoneTongue(0.85, false, 0);
   assert.ok(
@@ -1733,12 +1733,14 @@ test('IPhoneVtsTracker maps ARKit tongueOut with deadzone, mouth-open coupling, 
     `expected strong tongueOut, got ${mirrored.params.ParamMouthTongueOut}`
   );
   assert.equal(mirrored.params.ParamMouthTongueOut, direct.params.ParamMouthTongueOut);
-  assert.ok(
-    mirrored.params.ParamMouthOpenY >= 0.28,
-    `expected subtle mouth-open coupling, got ${mirrored.params.ParamMouthOpenY}`
+  assert.equal(
+    mirrored.params.ParamMouthOpenY,
+    0,
+    `expected pure sensor ParamMouthOpenY=0, got ${mirrored.params.ParamMouthOpenY}`
   );
+  assert.equal(mirrored.telemetry.jawOpen, 0);
 
-  // Wide jawOpen is never reduced by tongue coupling
+  // Wide jawOpen passes through cleanly alongside tongueOut
   const wideOpen = runIphoneTongue(0.85, true, 0.8);
   assert.ok(wideOpen.params.ParamMouthOpenY > 0.9);
 
