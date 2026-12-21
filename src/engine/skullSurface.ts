@@ -227,6 +227,7 @@ function hairKindOf(role: RigRole): HairKind | null {
       return 'side';
     case Role.BACK_HAIR_WARP:
     case Role.HAIR_BACK_STRAND:
+    case Role.TWINTAIL:
       return 'back';
     case Role.AHOGE:
     case Role.HEAD_FIN:
@@ -596,15 +597,28 @@ export class SkullSurface {
       ((m.mouthCenter[1] - this.cy) * this.c - (m.mouthCenter[0] - this.cx) * this.s) / span
     );
     this.eyeAngle = angle;
-    this.yaw = yaw;
-    this.pitch = pitch;
-    const lift = pitch * 0.295;
-    const turn = Math.min(1, Math.abs(yaw));
-    this.sinX = Math.sin(TURN_RAD) * Math.sign(yaw) * turn;
+    const clampedYaw = Math.max(-1, Math.min(1, yaw));
+    const clampedPitch = Math.max(-1, Math.min(1, pitch));
+    this.yaw = clampedYaw;
+    this.pitch = clampedPitch;
+    const lift = clampedPitch * 0.295;
+    const turn = Math.abs(clampedYaw);
+    this.sinX = Math.sin(TURN_RAD) * Math.sign(clampedYaw) * turn;
     this.cosX = 1 - (1 - TURN_SQUEEZE) * turn;
     this.sinY = Math.sin(lift);
     this.cosY = Math.cos(lift);
     this.preparePlace(m.faceTurn?.place);
+  }
+
+  /** Rotate a canvas-space neck shift (px) into the eye-line (u, v) frame (spans). */
+  setNeckShift(dxPx: number, dyPx: number): void {
+    if (!this.active) {
+      this.neckU = 0;
+      this.neckV = 0;
+      return;
+    }
+    this.neckU = (dxPx * this.c + dyPx * this.s) / this.size;
+    this.neckV = (-dxPx * this.s + dyPx * this.c) / this.size;
   }
 
   /** Shift of each feature this frame (faceTurn.place), in span units: du, dv and the far eye's dv. */
@@ -921,8 +935,6 @@ export class SkullSurface {
   private offset(u: number, v: number, role: RigRole, feature: boolean): void {
     const kind = hairKindOf(role);
     if (kind) {
-      const ownU = u,
-        ownV = v;
       const anchored = !Number.isNaN(this.anchorU);
       if (anchored) {
         u = this.anchorU;
@@ -933,7 +945,7 @@ export class SkullSurface {
       // turning it with the middle of the crown would swing that band out past the fringe.
       const onShell = this.solid && (this.round || (anchored && !this.anchorLimb));
       if (onShell && this.solid) {
-        this.solidOffset(this.solid, ownU, ownV, anchored ? this.anchorDepth : NaN);
+        this.solidOffset(this.solid, u, v, anchored ? this.anchorDepth : NaN);
       } else if (kind === 'back' && this.rear.active) {
         this.rear.offset(u, v, this.hair);
       } else {
@@ -1021,6 +1033,31 @@ export class SkullSurface {
               : -0.15;
         this.dv += this.pitchTurn(Math.min(v, 0.6), front);
       }
+      return;
+    }
+    if (role === Role.BUTTERFLY) {
+      // Hair ornament behind the skull: moves opposite the turn (never the forward z=+0.39 face shell).
+      if (this.rear.active) {
+        this.rear.offset(u, v, this.hair);
+        this.du = this.hair.du - this.neckU;
+        this.dv = this.hair.dv - this.neckV;
+        return;
+      }
+      const z = -0.22;
+      const h = Math.max(-1.5, Math.min(1.5, v + 0.34));
+      const dz = z * this.cosY;
+      const S = this.shape;
+      const tilt =
+        -this.sinX *
+        (S.tiltLevel + S.tiltDown * Math.max(0, -this.sinY) - S.tiltUp * Math.max(0, this.sinY));
+      this.du = dz * this.sinX - this.neckU;
+      this.dv =
+        h * (this.cosY - 1) * 0.65 -
+        z * this.sinY +
+        tilt * u * 0.74 +
+        this.foreheadDrop(v) -
+        this.neckV;
+      if (this.shape.pitchExtra) this.dv += this.pitchTurn(v, z);
       return;
     }
     const cap = 1 - this.smooth((v + 1.0) / 0.85);

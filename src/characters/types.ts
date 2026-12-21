@@ -505,6 +505,11 @@ export interface ParsedRigManifest {
     readonly fairOutline?: number;
   };
   readonly headRange?: RigHeadRangeConfig;
+  /**
+   * How much of a head tilt (ParamAngleZ) long hair below the neck takes back as it hangs, 0 to
+   * 1. Overrides `renderConfig.hairHang` when declared.
+   */
+  readonly hairHang?: number;
   readonly jawMesh?: RigJawMeshConfig;
   readonly mouth?: RigMouthProfile;
   readonly schema: 2;

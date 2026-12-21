@@ -196,20 +196,17 @@ export function hairKeyformOffset(
     sg = yaw < 0 ? -1 : 1;
   const p = Math.min(1, Math.abs(pitch)),
     up = pitch >= 0;
-  // Below the jaw/neck grid edge (v > 1.6), smoothly decay lateral u-shear toward center and
-  // attenuate head-turn offsets so long waist/knee-length hair does not shear across the torso.
-  const belowJaw = v > HAIR_KEYFORM_MAX_V ? v - HAIR_KEYFORM_MAX_V : 0;
-  const longFade = belowJaw > 0 ? 1 / (1 + belowJaw * 0.75) : 1;
-  const uEff = u * longFade;
-  const att = 0.35 + 0.65 * longFade;
-  const x = (uEff * sg - U0) / STEP,
+  // Below the jaw/neck grid edge (v > 1.6), smoothly attenuate head-turn offsets with a C^1
+  // rational shoulder-drape decay without collapsing u toward center (which amplified back.turn
+  // and flipped side.turn sign on long waist/knee-length hair).
+  const belowJaw = Math.max(0, v - HAIR_KEYFORM_MAX_V);
+  const att = 1 / (1 + (belowJaw / 1.6) * (belowJaw / 1.6));
+  const x = (u * sg - U0) / STEP,
     y = (v - V0) / STEP,
-    xs = Math.abs(uEff) / STEP;
+    xs = Math.abs(u) / STEP;
   const measured = read(k.turn, NU, x, y);
-  const own = k.dome
-    ? domeTurn(k.dome, onLimb ? Math.sign(uEff * sg) * 1e3 : uEff * sg, v)
-    : measured;
-  const level = round ? roundTurn(uEff * sg, v, own) : own;
+  const own = k.dome ? domeTurn(k.dome, onLimb ? Math.sign(u * sg) * 1e3 : u * sg, v) : measured;
+  const level = round ? roundTurn(u * sg, v, own) : own;
   const pitched = read(up ? k.up : k.down, HALF, xs, y);
   // A dome keeps what pitch adds to the measured turn.
   const corner = read(up ? k.turnUpU : k.turnDownU, NU, x, y);
@@ -217,9 +214,9 @@ export function hairKeyformOffset(
   if (up && upKeep > 0) {
     if (round) {
       // The face's far edge travels less looking up, so the far lock draws in to stay beside it.
-      const f = Math.max(0, Math.min(1, (uEff * sg - 0.2) / 0.9));
+      const f = Math.max(0, Math.min(1, (u * sg - 0.2) / 0.9));
       const keep = upKeep * (1 - 0.4 * f * f * (3 - 2 * f));
-      bothU = roundTurn(uEff * sg, v, corner / keep) * keep;
+      bothU = roundTurn(u * sg, v, corner / keep) * keep;
     } else {
       // The head goes with the crown; hanging lengths below the jaw keep the measured corner.
       const h = Math.max(0, Math.min(1, (v + 0.6) / 1.4));

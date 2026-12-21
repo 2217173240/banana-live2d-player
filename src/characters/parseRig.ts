@@ -2259,6 +2259,15 @@ export function parseRigManifest(
     headRange = { x: rx, y: ry, z: rz };
   }
 
+  let hairHang: number | undefined;
+  if (raw.hairHang !== undefined) {
+    const h = asNumber(raw.hairHang, 'hairHang');
+    if (h < 0 || h > 1) {
+      throw new Error('Invalid hairHang value in rig.json (expected 0..1)');
+    }
+    hairHang = h;
+  }
+
   let jawMesh: RigJawMeshConfig | undefined;
   if (raw.jawMesh !== undefined) {
     if (!isRecord(raw.jawMesh)) throw new Error('Invalid jawMesh in rig.json');
@@ -2743,6 +2752,7 @@ export function parseRigManifest(
     headPivot.join(','),
     ...(faceTurn ? [JSON.stringify(faceTurn)] : []),
     ...(headRange ? [JSON.stringify(headRange)] : []),
+    ...(hairHang !== undefined ? [`hh:${hairHang}`] : []),
     ...(jawMesh ? [JSON.stringify(jawMesh), String(mouthCenter[0])] : []),
     ...(mouth ? [`:mp(${fingerprintMouthProfile(mouth)})`] : []),
     neckPivot.join(','),
@@ -2778,6 +2788,7 @@ export function parseRigManifest(
     headPivot,
     faceTurn,
     ...(headRange ? { headRange } : {}),
+    ...(hairHang !== undefined ? { hairHang } : {}),
     ...(jawMesh ? { jawMesh } : {}),
     ...(mouth ? { mouth } : {}),
     neckPivot,
