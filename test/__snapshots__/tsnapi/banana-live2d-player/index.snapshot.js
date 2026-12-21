@@ -361,6 +361,8 @@ export class Live2DWebGLRenderer {
   updatePartGeometry(_, _, _) {}
   refreshAppendageAnchors(_, _) {}
   refreshClothAnchors() {}
+  refreshPropHandAnchors() {}
+  refreshArmAnchorsAndDrape(_) {}
   updatePartState(_) {}
   shouldDeformFrame(_) {}
   gazeTravelFor(_) {}
@@ -420,8 +422,11 @@ export class Live2DWebGLRenderer {
   gripTarget
   gripSelf
   gripTarget2
+  gripFrame
   applyGlue(_) {}
   getGluePairs(_) {}
+  hasVisibleGripTarget(_) {}
+  applyOnePointRigidSE2Grip(_, _, _, _) {}
   applyGripBindings() {}
   guardJaw(_, _, _) {}
   deformPart(_, _, _, _) {}

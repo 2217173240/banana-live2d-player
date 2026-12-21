@@ -8,6 +8,8 @@ export interface TailSpineMetrics {
   perpX: number;
   perpY: number;
   maxProj: number;
+  mode: 'spine' | 'radial';
+  maxRadius: number;
 }
 
 export interface TailSpineSet {
@@ -201,8 +203,28 @@ function buildTailSpine(
   if (cX1 > maxProj) maxProj = cX1;
   if (cX2 > maxProj) maxProj = cX2;
   if (cX3 > maxProj) maxProj = cX3;
+  const minProj = Math.min(cX0, cX1, cX2, cX3);
 
-  return { rootX: rX, rootY: rY, dirX, dirY, perpX, perpY, maxProj };
+  const spanW = maxX - minX;
+  let maxRadius = 24;
+  const r0 = Math.hypot(minX - rX, minY - rY);
+  const r1 = Math.hypot(maxX - rX, minY - rY);
+  const r2 = Math.hypot(minX - rX, maxY - rY);
+  const r3 = Math.hypot(maxX - rX, maxY - rY);
+  if (r0 > maxRadius) maxRadius = r0;
+  if (r1 > maxRadius) maxRadius = r1;
+  if (r2 > maxRadius) maxRadius = r2;
+  if (r3 > maxRadius) maxRadius = r3;
+
+  const mode: 'spine' | 'radial' =
+    spanW > 0 &&
+    rX - minX > 0.3 * spanW &&
+    maxX - rX > 0.3 * spanW &&
+    (minProj < -0.3 * maxProj || spLen < 0.25 * maxRadius)
+      ? 'radial'
+      : 'spine';
+
+  return { rootX: rX, rootY: rY, dirX, dirY, perpX, perpY, maxProj, mode, maxRadius };
 }
 
 /**
@@ -228,6 +250,8 @@ export function computeTailSpineSet(
     perpX: 1,
     perpY: 0,
     maxProj: 1,
+    mode: 'spine',
+    maxRadius: 24,
   };
 
   const tailParts = parts.filter((p) => p.role === Role.WHALE_TAIL);
@@ -239,8 +263,8 @@ export function computeTailSpineSet(
     ? tailParts.filter((p) => p.meta.visible)
     : tailParts;
 
-  const leftParts = tailParts.filter((p) => p.sideSign > 0);
-  const rightParts = tailParts.filter((p) => p.sideSign < 0);
+  const leftParts = activeTailParts.filter((p) => p.sideSign > 0);
+  const rightParts = activeTailParts.filter((p) => p.sideSign < 0);
   const isBilateral =
     leftParts.length > 0 && rightParts.length > 0 && activeTailParts.every((p) => p.sideSign !== 0);
 
@@ -258,7 +282,11 @@ export function computeTailSpineSet(
     return { shared: left, left, right };
   }
 
-  const shared = buildTailSpine(tailParts, ['whale_tail', 'whale_tail_base'], fallback);
+  const shared = buildTailSpine(
+    activeTailParts,
+    ['whale_tail', 'whale_tail_base', 'tail', 'tail_base'],
+    fallback
+  );
   return { shared, left: null, right: null };
 }
 

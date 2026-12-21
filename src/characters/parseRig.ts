@@ -30,7 +30,7 @@ import {
   Role,
   authoredOpacity,
   headDeformerMayCarry,
-  isRigRole,
+  normalizeDeclaredRole,
   resolveRole,
   type RigRole,
 } from '../engine/rigRoles.ts';
@@ -2410,12 +2410,13 @@ export function parseRigManifest(
 
     let declaredRole: RigRole | undefined;
     if (entry.role !== undefined) {
-      if (!isRigRole(entry.role)) {
+      const normalized = normalizeDeclaredRole(entry.role);
+      if (!normalized) {
         throw new Error(
           `Invalid "parts[${idx}].role" (${id}): unknown role ${JSON.stringify(entry.role)}; expected one of ${ROLE_NAMES.join(', ')}`
         );
       }
-      declaredRole = entry.role;
+      declaredRole = normalized;
     }
     let roleAs: 'face_base' | undefined;
     if (entry.roleAs !== undefined) {

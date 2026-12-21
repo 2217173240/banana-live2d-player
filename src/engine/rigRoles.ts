@@ -118,6 +118,19 @@ export function isRigRole(value: unknown): value is RigRole {
   return typeof value === 'string' && Object.hasOwn(ROLE_INFO, value);
 }
 
+/** Declarative role aliases accepted in `parts[].role` without altering `roleFromName()`. */
+const ROLE_ALIASES: Readonly<Record<string, RigRole>> = {
+  tail: 'whale_tail',
+};
+
+/** Normalizes a canonical role name or declarative alias (e.g. `"tail"` -> `"whale_tail"`). */
+export function normalizeDeclaredRole(value: unknown): RigRole | null {
+  if (typeof value !== 'string') return null;
+  if (Object.hasOwn(ROLE_INFO, value)) return value as RigRole;
+  if (Object.hasOwn(ROLE_ALIASES, value)) return ROLE_ALIASES[value];
+  return null;
+}
+
 /** The part turns and tilts with the head. */
 export function movesWithHead(role: RigRole): boolean {
   return ROLE_INFO[role].carrier === 'head';
@@ -156,10 +169,12 @@ export interface ResolvedRole {
 /** The role a part declares, or null when it declares none or one that is not in the table. */
 export function declaredRole(part: RoleDeclaration): ResolvedRole | null {
   if (part.roleAs !== undefined) {
-    return isRigRole(part.roleAs) ? { role: part.roleAs, side: 0, borrowed: true } : null;
+    const roleAs = normalizeDeclaredRole(part.roleAs);
+    return roleAs ? { role: roleAs, side: 0, borrowed: true } : null;
   }
-  if (!isRigRole(part.role)) return null;
-  return { role: part.role, side: sideSign(part.side), borrowed: false };
+  const role = normalizeDeclaredRole(part.role);
+  if (!role) return null;
+  return { role, side: sideSign(part.side), borrowed: false };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -340,12 +355,14 @@ export function isCavityTongueName(id: string): boolean {
 export function resolveRole(
   part: RoleDeclaration & { readonly id: string; readonly group?: string }
 ): ResolvedRole & { readonly named: boolean } {
-  if (part.roleAs !== undefined && isRigRole(part.roleAs)) {
-    return { role: part.roleAs, side: 0, borrowed: true, named: false };
+  if (part.roleAs !== undefined) {
+    const roleAs = normalizeDeclaredRole(part.roleAs);
+    if (roleAs) return { role: roleAs, side: 0, borrowed: true, named: false };
   }
   const byName = roleFromName(part.id, part.group);
   const side = part.side !== undefined ? sideSign(part.side) : byName.side;
-  if (isRigRole(part.role)) return { role: part.role, side, borrowed: false, named: false };
+  const role = normalizeDeclaredRole(part.role);
+  if (role) return { role, side, borrowed: false, named: false };
   return { role: byName.role, side, borrowed: false, named: true };
 }
 

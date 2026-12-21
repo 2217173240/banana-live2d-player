@@ -260,8 +260,8 @@ describe('Live2DWebGLRenderer hot-path hoisting and SkullSurface.evalEdgesAt', (
           meta: { drape: { cols: 1, rows: 1, weights: [0, 0.2, 0.5, 1.0], amp: 24 } },
         }),
         [
-          0x426bdb68, 0x426aeabf, 0x42c90ad9, 0x42911f00, 0x430edd62, 0x42c1bcc7, 0x42984d1c,
-          0x42afd56d,
+          0x426bdb68, 0x426aeabf, 0x42c89a3d, 0x42912759, 0x430e397f, 0x42c1f2b0, 0x4297b82b,
+          0x42afe2bf,
         ],
       ],
       [
@@ -408,8 +408,8 @@ describe('Live2DWebGLRenderer hot-path hoisting and SkullSurface.evalEdgesAt', (
         {},
         makePart(Role.PROP_HAND, { sideSign: 1 }),
         [
-          0x425f28cf, 0x42418356, 0x42bd7a8b, 0x42806dd5, 0x4304bd97, 0x42b49a82, 0x428ad30c,
-          0x429dde07,
+          0x4283192b, 0x42470d9c, 0x42cd8b92, 0x428ac684, 0x43096459, 0x42c5f993, 0x4297ea22,
+          0x42a2eb36,
         ],
       ],
       [
