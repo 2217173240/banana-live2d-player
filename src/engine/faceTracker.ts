@@ -413,6 +413,7 @@ export class WebcamFaceTracker {
         this.video.srcObject = null;
       }
       this.video = videoEl;
+      this.pendingCalibration = null;
       this.resetVideoFrameDedupe();
     }
 
@@ -427,6 +428,7 @@ export class WebcamFaceTracker {
       return;
     }
     this.clearVideoFrameWatcher();
+    this.pendingCalibration = null;
     this.resetVideoFrameDedupe();
     videoEl.srcObject = stream;
     this.attachVisibilityListener(videoEl);

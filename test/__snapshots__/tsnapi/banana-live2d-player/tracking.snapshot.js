@@ -142,7 +142,7 @@ export function mapWebcamHeadAngles(_, _, _, _) {}
 export function matrixToEulerDeg(_) {}
 export function matrixToTranslation(_) {}
 export function mergeTrackingConfig(_, _) {}
-export function mouthOpenWithTongue(_, _) {}
+export function mouthOpenWithTongue(_, _, _) {}
 export function normalizeWebcamFpsLimit(_) {}
 export function planTrackingSourceSwitch(_) {}
 export function projectAccelToScreen(_, _, _) {}

@@ -196,10 +196,10 @@ export function computeJawDrive(
   mouthLowerDown: number,
   mouthShrug: number
 ): number {
-  const open = unit(mouthOpen);
-  const funnel = unit(mouthFunnel);
-  const lowerDown = unit(mouthLowerDown);
-  const shrug = unit(mouthShrug);
+  const open = clamp02(mouthOpen);
+  const funnel = clamp02(mouthFunnel);
+  const lowerDown = clamp02(mouthLowerDown);
+  const shrug = clamp02(mouthShrug);
   const raw =
     open +
     funnel * JAW_FUNNEL_WEIGHT +
@@ -237,15 +237,25 @@ export function computeEffectiveJawMeshDropPx(
   jawDrive: number,
   turn = 0
 ): number {
-  if (!Number.isFinite(jawDrive) || jawDrive === 0 || jawMesh.dropPx <= 0) return 0;
+  if (
+    !Number.isFinite(jawDrive) ||
+    jawDrive === 0 ||
+    !Number.isFinite(jawMesh.dropPx) ||
+    jawMesh.dropPx <= 0 ||
+    !Number.isFinite(jawMesh.width) ||
+    jawMesh.width <= 0
+  ) {
+    return 0;
+  }
   const bottomY = resolveJawMeshBottomY(jawMesh);
   const span = Math.max(1, bottomY - jawMesh.pivotY);
   const raw = jawMesh.dropPx * jawDrive;
   // Max smoothstep derivative in [pivotY, bottomY] is 1.5 / span, and in the below-chin fade band
   // (length 1.25 * span) is 1.2 / span. Clamping to [-0.5 * span, 0.75 * span] guarantees dy'/dy > 0.
   const drop = clamp(raw, -span * 0.5, span * 0.75);
+  const safeTurn = Number.isFinite(turn) ? turn : 0;
   // Smoothly bound turn-scaled horizontal slope to 1/2 while keeping full travel head-on.
-  return drop / Math.hypot(1, (6 * drop * turn) / jawMesh.width);
+  return safeTurn === 0 ? drop : drop / Math.hypot(1, (6 * drop * safeTurn) / jawMesh.width);
 }
 
 /**
@@ -380,7 +390,7 @@ export function computeMouthScaleX(
 }
 
 export class MouthDetail {
-  /** The four fine values this frame, each 0 to 1. */
+  /** The four fine values this frame, each in [0, 2] (supporting mouth profile gains up to 2). */
   press = 0;
   shrug = 0;
   upperUp = 0;

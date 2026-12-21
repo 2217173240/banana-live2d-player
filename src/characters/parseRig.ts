@@ -2245,6 +2245,11 @@ export function parseRigManifest(
   let headRange: RigHeadRangeConfig | undefined;
   if (raw.headRange !== undefined) {
     if (!isRecord(raw.headRange)) throw new Error('Invalid headRange in rig.json');
+    for (const key of Object.keys(raw.headRange)) {
+      if (key !== 'x' && key !== 'y' && key !== 'z') {
+        throw new Error(`Unknown key "${key}" in "headRange"`);
+      }
+    }
     const rx = raw.headRange.x === undefined ? 1 : asNumber(raw.headRange.x, 'headRange.x');
     const ry = raw.headRange.y === undefined ? 1 : asNumber(raw.headRange.y, 'headRange.y');
     const rz = raw.headRange.z === undefined ? 1 : asNumber(raw.headRange.z, 'headRange.z');
@@ -2257,6 +2262,11 @@ export function parseRigManifest(
   let jawMesh: RigJawMeshConfig | undefined;
   if (raw.jawMesh !== undefined) {
     if (!isRecord(raw.jawMesh)) throw new Error('Invalid jawMesh in rig.json');
+    for (const key of Object.keys(raw.jawMesh)) {
+      if (key !== 'dropPx' && key !== 'pivotY' && key !== 'width' && key !== 'bottomY') {
+        throw new Error(`Unknown key "${key}" in "jawMesh"`);
+      }
+    }
     const dropPx = asNumber(raw.jawMesh.dropPx, 'jawMesh.dropPx');
     const pivotY = asNumber(raw.jawMesh.pivotY, 'jawMesh.pivotY');
     const width = asNumber(raw.jawMesh.width, 'jawMesh.width');

@@ -144,7 +144,11 @@ export function tongueFromTracking(tongueOut: number, sensitivity: number): numb
 const tongueScratch = new TongueFrame();
 
 /** The mouth opening to send along with a tongue: one on its way out parts the lips at least a little. */
-export function mouthOpenWithTongue(mouthOpen: number, tongue: number): number {
+export function mouthOpenWithTongue(
+  mouthOpen: number,
+  tongue: number,
+  allowClosedBlep = false
+): number {
   const open = Number.isFinite(mouthOpen) ? unit(mouthOpen) : 0;
-  return Math.max(open, tongueScratch.set(tongue).mouthOpenFloor);
+  return Math.max(open, tongueScratch.set(tongue, allowClosedBlep).mouthOpenFloor);
 }
