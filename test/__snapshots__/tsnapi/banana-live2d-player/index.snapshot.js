@@ -203,6 +203,10 @@ export class Live2DWebGLRenderer {
   fCosHeadRoll
   fSinHeadRoll
   fHeadOwnRoll
+  fBodyRollAtHead
+  flexScratch
+  appendageScratch
+  tuftScratch
   fOpenL
   fOpenR
   fSmileL
@@ -355,6 +359,7 @@ export class Live2DWebGLRenderer {
   getPartLiveOpacity(_) {}
   bindStrand(_, _, _) {}
   updatePartGeometry(_, _, _) {}
+  refreshAppendageAnchors(_, _) {}
   refreshClothAnchors() {}
   updatePartState(_) {}
   shouldDeformFrame(_) {}

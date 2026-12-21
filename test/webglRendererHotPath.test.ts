@@ -270,8 +270,8 @@ describe('Live2DWebGLRenderer hot-path hoisting and SkullSurface.evalEdgesAt', (
         {},
         makePart(Role.TWINTAIL, { sideSign: 1 }),
         [
-          0x426fc19a, 0x425bf255, 0x42d241d5, 0x4292e5e8, 0x42fb855e, 0x42c47e03, 0x42940e19,
-          0x42a96c02,
+          0x426f3cc0, 0x4264e303, 0x42d3f5c8, 0x4292249d, 0x42fffd96, 0x42c14c4f, 0x42972594,
+          0x42ac2f44,
         ],
       ],
       [
@@ -295,8 +295,8 @@ describe('Live2DWebGLRenderer hot-path hoisting and SkullSurface.evalEdgesAt', (
           basePositions: new Float32Array([100, 10, 120, 30, 140, 50, 110, 60]),
         }),
         [
-          0x42eada82, 0x41c1cf08, 0x43056da2, 0x42381afa, 0x43177ee7, 0x42866354, 0x42f1c522,
-          0x429642c2,
+          0x42e49e2e, 0x41c48736, 0x4304e6ff, 0x42378522, 0x43177ee7, 0x42866354, 0x42f1c4e8,
+          0x42963d5b,
         ],
       ],
       [
@@ -305,8 +305,8 @@ describe('Live2DWebGLRenderer hot-path hoisting and SkullSurface.evalEdgesAt', (
         {},
         makePart(Role.HEAD_FIN, { sideSign: -1 }),
         [
-          0x4279ac61, 0x426aac7d, 0x42c6ce6b, 0x42951cca, 0x43081410, 0x42c93c23, 0x42970fa2,
-          0x42b2e291,
+          0x42748df7, 0x4258ae5e, 0x42c43bfb, 0x4294720a, 0x43081410, 0x42c93c23, 0x4294036c,
+          0x42b01985,
         ],
       ],
       [
