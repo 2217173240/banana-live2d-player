@@ -356,6 +356,10 @@ export declare class Live2DWebGLRenderer {
   private fCosHeadRoll;
   private fSinHeadRoll;
   private fHeadOwnRoll;
+  private fBodyRollAtHead;
+  private readonly flexScratch;
+  private readonly appendageScratch;
+  private readonly tuftScratch;
   private fOpenL;
   private fOpenR;
   private fSmileL;
@@ -511,6 +515,7 @@ export declare class Live2DWebGLRenderer {
   getPartLiveOpacity(_: string): number | null;
   private bindStrand;
   updatePartGeometry(_: string, _: PartRect, _: readonly [number, number]): boolean;
+  private refreshAppendageAnchors;
   private refreshClothAnchors;
   updatePartState(_: Record<string, {
     visible: boolean;

@@ -43,9 +43,26 @@ import {
   computeTailSpineSet,
   computeUnifiedSkirtBounds,
   resolveArmAnchor,
-  resolveHeadFinAnchor,
   selectTailSpine,
 } from './rigAnchors.ts';
+import {
+  computeAppendageFrames,
+  EAR_DEAD_ZONE,
+  evalCantileverFlexInto,
+  evalTuftTorque,
+  isTuftHairPart,
+  MIN_APPENDAGE_SPAN,
+  resolveSinglePartAppendageInto,
+  resolveTuftFrame,
+  resolveTuftFrameInto,
+  selectAppendageGroup,
+  sideBucketOf,
+  TUFT_DEAD_ZONE,
+  type AppendageFrameSet,
+  type CantileverFlexResult,
+  type MutableAppendageFrame,
+  type TuftFrame,
+} from './appendageFrame.ts';
 import { rigLayout } from './rigLayout.ts';
 import {
   TURN_RAD,
@@ -380,6 +397,7 @@ interface UnifiedRigAnchors {
   hasHeadFinR: boolean;
   headFinRRootX: number;
   headFinRRootY: number;
+  appendages: AppendageFrameSet;
   hasHeaddressBase: boolean;
   headdressRootX: number;
   headdressRootY: number;
@@ -486,6 +504,8 @@ interface LoadedPart {
   /** parts[].strand: the strand and where along it each vertex sits. */
   strand: Strand | null;
   strandAt: Float32Array | null;
+  /** Precomputed cantilever tuft frame for tuft-mode HAIR_BANGS / HAIR_SIDE parts (null otherwise). */
+  tuftFrame: TuftFrame | null;
   // Live per-frame shader outputs stored in-place (zero object/Map allocation)
   liveOpacity: number;
   liveLedGlow: number;
@@ -791,8 +811,9 @@ function computeUnifiedAnchors(
   const sideRExt = extentOf('hair_side_R');
   const armL = resolveArmAnchor(parts, partMap, 'L');
   const armR = resolveArmAnchor(parts, partMap, 'R');
-  const finL = resolveHeadFinAnchor(parts, partMap, 'L');
-  const finR = resolveHeadFinAnchor(parts, partMap, 'R');
+  const appendages = computeAppendageFrames(parts);
+  const finL = appendages.headFin.L;
+  const finR = appendages.headFin.R;
   const headdressBase = partMap.get('maid_headdress_base') ?? partMap.get('maid_headdress');
   const scleraL = partMap.get('eye_L_sclera');
   const scleraR = partMap.get('eye_R_sclera');
@@ -859,6 +880,7 @@ function computeUnifiedAnchors(
     hasHeadFinR: Boolean(finR),
     headFinRRootX: finR ? finR.rootX : 0,
     headFinRRootY: finR ? finR.rootY : 0,
+    appendages,
     hasHeaddressBase: Boolean(headdressBase),
     headdressRootX: headdressBase ? headdressBase.rootX : 0,
     headdressRootY: headdressBase ? headdressBase.rootY : 0,
@@ -1055,6 +1077,24 @@ export class Live2DWebGLRenderer {
   private fSinHeadRoll = 0;
   /** The head's tilt relative to the body (radians): the part long hanging hair takes back. */
   private fHeadOwnRoll = 0;
+  /** The body roll component carried through to the head (radians). */
+  private fBodyRollAtHead = 0;
+  private readonly flexScratch: CantileverFlexResult = { wMid: 0, wTip: 0 };
+  private readonly appendageScratch: MutableAppendageFrame = {
+    rootX: 0,
+    rootY: 0,
+    axisX: 0,
+    axisY: 1,
+    axialSpan: MIN_APPENDAGE_SPAN,
+    dropSpan: MIN_APPENDAGE_SPAN,
+  };
+  private readonly tuftScratch: TuftFrame = {
+    rootX: 0,
+    rootY: 0,
+    axisX: 0,
+    axisY: -1,
+    axialSpan: MIN_APPENDAGE_SPAN,
+  };
   private fOpenL = 1;
   private fOpenR = 1;
   private fSmileL = 0;
@@ -1412,6 +1452,7 @@ export class Live2DWebGLRenderer {
     this.anchors = entry.anchors;
     this.layout = rigLayout(this.parts, this.renderConfig);
     this.refreshClothAnchors();
+    this.refreshAppendageAnchors();
     this.hasVisibleAnimatedProp = entry.parts.some(
       (p) => p.meta.visible && (p.role === Role.PROP_FLOAT || p.role === Role.PROP_HAND)
     );
@@ -1947,7 +1988,8 @@ export class Live2DWebGLRenderer {
           isSkirtPanel: meta.id.startsWith('skirt_panel_'),
           isSkirtRibbon: meta.id.startsWith('skirt_ribbon_'),
           isBackLayer: meta.id.endsWith('_back'),
-          hashPhase: leadLayers.has(meta.id) ? 0 : hashIdToPhase(meta.id),
+          hashPhase:
+            resolved.role === Role.TWINTAIL || leadLayers.has(meta.id) ? 0 : hashIdToPhase(meta.id),
           rootX,
           rootY,
           texture: tex,
@@ -1983,6 +2025,9 @@ export class Live2DWebGLRenderer {
           globeW: null,
           strand: null,
           strandAt: null,
+          tuftFrame: isTuftHairPart(resolved.role, meta.hairMode, rootY, meta.bounds)
+            ? resolveTuftFrame(rootX, rootY, meta.bounds)
+            : null,
           liveOpacity: meta.opacity,
           liveLedGlow: 0,
           liveCheekBlush: 0,
@@ -2235,8 +2280,38 @@ export class Live2DWebGLRenderer {
       measureMouthLines(this.parts, this.partMap);
       for (const p of this.parts) if (p.mouthLine) p.needsDeform = true;
     }
+    if (part.role === Role.TWINTAIL || part.role === Role.HEAD_FIN || part.role === Role.CAT_EAR) {
+      this.refreshAppendageAnchors(part.role, part.sideSign);
+    }
+    if (part.role === Role.HAIR_BANGS || part.role === Role.HAIR_SIDE) {
+      part.tuftFrame = isTuftHairPart(part.role, part.meta.hairMode, part.rootY, part.meta.bounds)
+        ? resolveTuftFrame(part.rootX, part.rootY, part.meta.bounds)
+        : null;
+    }
     this.lastParamsValid = false;
     return true;
+  }
+
+  /** Visibility or geometry changes the shared root, axis, and span for grouped appendages. */
+  private refreshAppendageAnchors(changedRole?: RigRole, changedSideSign?: number): void {
+    if (!this.anchors) return;
+    const appendages = computeAppendageFrames(this.parts);
+    this.anchors.appendages = appendages;
+    const finL = appendages.headFin.L;
+    const finR = appendages.headFin.R;
+    this.anchors.hasHeadFinL = Boolean(finL);
+    this.anchors.headFinLRootX = finL ? finL.rootX : 0;
+    this.anchors.headFinLRootY = finL ? finL.rootY : 0;
+    this.anchors.hasHeadFinR = Boolean(finR);
+    this.anchors.headFinRRootX = finR ? finR.rootX : 0;
+    this.anchors.headFinRRootY = finR ? finR.rootY : 0;
+    const changedBucket = changedSideSign !== undefined ? sideBucketOf(changedSideSign) : undefined;
+    for (const p of this.parts) {
+      if (p.role !== Role.TWINTAIL && p.role !== Role.HEAD_FIN && p.role !== Role.CAT_EAR) continue;
+      if (changedRole !== undefined && p.role !== changedRole) continue;
+      if (changedBucket !== undefined && sideBucketOf(p.sideSign) !== changedBucket) continue;
+      p.needsDeform = true;
+    }
   }
 
   /** Visibility changes the shared frame for layered cloth and split tails. */
@@ -2253,6 +2328,7 @@ export class Live2DWebGLRenderer {
 
   public updatePartState(partStates: Record<string, { visible: boolean; opacity: number }>): void {
     let refreshCloth = false;
+    let refreshAppendages = false;
     let anyAnimProp = false;
     for (const p of this.parts) {
       const st = partStates[p.meta.id];
@@ -2267,6 +2343,8 @@ export class Live2DWebGLRenderer {
             p.role === Role.CLOTH_SWAY
           )
             refreshCloth = true;
+          if (p.role === Role.TWINTAIL || p.role === Role.HEAD_FIN || p.role === Role.CAT_EAR)
+            refreshAppendages = true;
           if (st.visible) p.needsDeform = true;
           else this.lastParamsValid = false;
         }
@@ -2288,6 +2366,10 @@ export class Live2DWebGLRenderer {
     }
     if (refreshCloth) {
       this.refreshClothAnchors();
+      this.lastParamsValid = false;
+    }
+    if (refreshAppendages) {
+      this.refreshAppendageAnchors();
       this.lastParamsValid = false;
     }
     this.hasVisibleAnimatedProp = anyAnimProp;
@@ -3935,6 +4017,7 @@ export class Live2DWebGLRenderer {
     // so the head stays upright, and only the head's own tilt rolls it.
     this.fNeckUpright = this.poseSpan ? 1 : 0;
     const bodyRollAtHead = this.fLiveBodyRollAtNeck * (1 - this.fNeckUpright);
+    this.fBodyRollAtHead = bodyRollAtHead;
 
     // 2. Live Head Joint at top of neck (0.00px disconnect!)
     this.fNeckRoll = this.fAzRad * 0.32;
@@ -4715,26 +4798,56 @@ export class Live2DWebGLRenderer {
         ? anchors.sideHairRH
         : Math.max(1, b.h);
 
-    const finRootX =
-      role === Role.HEAD_FIN
-        ? isLeftPart
-          ? anchors.hasHeadFinL
-            ? anchors.headFinLRootX
-            : rootX
-          : anchors.hasHeadFinR
-            ? anchors.headFinRRootX
-            : rootX
-        : rootX;
-    const finRootY =
-      role === Role.HEAD_FIN
-        ? isLeftPart
-          ? anchors.hasHeadFinL
-            ? anchors.headFinLRootY
-            : rootY
-          : anchors.hasHeadFinR
-            ? anchors.headFinRRootY
-            : rootY
-        : rootY;
+    let finRootX = rootX;
+    let finRootY = rootY;
+    let finAxisX = 0;
+    let finAxisY = -1;
+    let finSpan = MIN_APPENDAGE_SPAN;
+    if (projection === Role.CAT_EAR || projection === Role.HEAD_FIN) {
+      const groupFrame =
+        selectAppendageGroup(anchors.appendages, projection, part.sideSign) ??
+        resolveSinglePartAppendageInto(
+          rootX,
+          rootY,
+          b,
+          projection,
+          part.sideSign,
+          this.appendageScratch
+        );
+      finRootX = groupFrame.rootX;
+      finRootY = groupFrame.rootY;
+      finAxisX = groupFrame.axisX;
+      finAxisY = groupFrame.axisY;
+      finSpan = groupFrame.axialSpan;
+    }
+
+    let twinRootX = rootX;
+    let twinRootY = rootY;
+    let twinSpan = MIN_APPENDAGE_SPAN;
+    if (projection === Role.TWINTAIL) {
+      const groupFrame =
+        selectAppendageGroup(anchors.appendages, Role.TWINTAIL, part.sideSign) ??
+        resolveSinglePartAppendageInto(
+          rootX,
+          rootY,
+          b,
+          Role.TWINTAIL,
+          part.sideSign,
+          this.appendageScratch
+        );
+      twinRootX = groupFrame.rootX;
+      twinRootY = groupFrame.rootY;
+      twinSpan = groupFrame.dropSpan;
+    }
+
+    let tuftFrame: TuftFrame | null = null;
+    if (projection === Role.HAIR_BANGS || projection === Role.HAIR_SIDE) {
+      if (part.tuftFrame !== undefined) {
+        tuftFrame = part.tuftFrame;
+      } else if (isTuftHairPart(projection, part.meta.hairMode, rootY, b)) {
+        tuftFrame = resolveTuftFrameInto(rootX, rootY, b, this.tuftScratch);
+      }
+    }
 
     const hdRootX = !part.isBowHead && anchors.hasHeaddressBase ? anchors.headdressRootX : rootX;
     const hdRootY = !part.isBowHead && anchors.hasHeaddressBase ? anchors.headdressRootY : rootY;
@@ -4800,9 +4913,11 @@ export class Live2DWebGLRenderer {
     let partArmSwing = 0;
     let partCatEarPerk = 0;
     const hasArmDrape = Boolean(part.meta.drape || part.drapeWeights);
-    const hasTwintailSwing = Boolean(part.meta.swing && part.meta.group !== 'accessory');
-    const catEarSkullFlex = this.skull.active && projection === Role.CAT_EAR;
-    const catEarAnchor = catEarSkullFlex && !headAnchor;
+    const hasTwintailSwing = Boolean(part.meta.swing);
+    const catEarAnchor =
+      this.skull.active &&
+      (projection === Role.CAT_EAR || projection === Role.HEAD_FIN) &&
+      !headAnchor;
 
     switch (projection) {
       case Role.STRAP: {
@@ -4857,10 +4972,6 @@ export class Live2DWebGLRenderer {
       case Role.HEAD_FIN: {
         const sideSign = isLeftPart ? 1 : -1;
         partCatEarPerk = ((smileL + smileR) * 0.5 * 0.12 + p.ParamCatEarBounce * 0.17) * sideSign;
-        if (!catEarSkullFlex) {
-          partRotCos = Math.cos(partCatEarPerk);
-          partRotSin = Math.sin(partCatEarPerk);
-        }
         break;
       }
       case Role.MAID_HEADDRESS: {
@@ -4953,6 +5064,36 @@ export class Live2DWebGLRenderer {
         this.applyHeadTransformInPlace(rootX, rootY, 0.35, 0.35, 0.04);
         pendantRootDx = this.tmpX - rootX;
         pendantRootDy = this.tmpY - rootY;
+      }
+
+      const twinParallaxX =
+        projection === Role.TWINTAIL
+          ? -0.34 + axFlat * (isLeftPart ? 1 : -1) * 0.08 + part.hashPhase * 0.03
+          : 0;
+      let twinLiveRootX = 0;
+      let twinLiveRootY = 0;
+      if (projection === Role.TWINTAIL) {
+        if (hasTwintailSwing) {
+          if (this.skull.active && this.skull.solid) {
+            this.placeOnCrown(twinRootX, twinRootY, twinRootX, twinRootY);
+          } else {
+            const prevRole = this.skullRole;
+            this.skullRole = Role.HAIR_SIDE;
+            this.applyHairTransformInPlace(
+              twinRootX,
+              twinRootY,
+              hairRootWeight(anchors.hairRoots, twinRootY, 0),
+              ...SIDE_HAIR_DEPTH
+            );
+            this.skullRole = prevRole;
+          }
+          twinLiveRootX = this.tmpX;
+          twinLiveRootY = this.tmpY;
+        } else if (part.meta.group !== 'accessory' && this.fHeadOwnRoll !== 0) {
+          this.applyHeadTransformInPlace(twinRootX, twinRootY, twinParallaxX, -0.22, 0.045);
+          twinLiveRootX = this.tmpX;
+          twinLiveRootY = this.tmpY;
+        }
       }
 
       for (let i = 0; i < base.length; i += 2) {
@@ -5330,73 +5471,69 @@ export class Live2DWebGLRenderer {
           }
           case Role.TWINTAIL: {
             const sideSign = isLeftPart ? 1 : -1;
-            const midW = Math.sin(v * Math.PI * 0.9);
-            const tipW = Math.pow(v, 1.65);
+            const gv = Math.max(0, Math.min(1, (by0 - twinRootY) / twinSpan));
+            const midW = Math.sin(gv * Math.PI * 0.9);
+            const tipW = Math.pow(gv, 1.65);
             const asym = (isLeftPart ? 1.06 : 0.94) * (1 + strandLag * 0.25);
             const sway1 = (p.ParamHairBack1 * 22 + p.ParamHairSide1 * 10) * asym;
             const sway2 = (p.ParamHairBack2 * 48 + p.ParamHairSide2 * 18) * asym;
             const outwardBreath =
               sideSign * (breath * 5.5 + Math.abs(p.ParamHairBack2) * 8.0) * tipW;
-            const parallaxX = -0.34 + axFlat * sideSign * 0.08 + part.hashPhase * 0.03;
             const swing = part.meta.swing;
-            if (swing && part.meta.group !== 'accessory') {
-              // One piece from the root: a little of the twintail's own bend, then the whole strand
-              // turns about its root by the hair pendulum (plus part of the head roll) and is set
-              // on the root's place on the moving head, instead of turning rigidly with the head.
+            if (swing) {
+              // One piece from the shared root: a little of the twintail's own bend, then the whole
+              // strand turns about its root by the hair pendulum (plus body roll and part of the head
+              // roll) and is seated on the live root on the moving head.
               const bend = swing.bend ?? SWING_BEND;
               x += (sway1 * midW + sway2 * tipW) * bend + outwardBreath;
               y -= Math.abs(sway2) * 0.14 * tipW * bend;
-              // The root is stiff: it turns fully with the head, so its tucked end keeps pointing into
-              // the hair; over the first part of its length it eases into hanging free.
               const free0 = Math.min(
                 1,
-                Math.hypot(bx0 - rootX, by0 - rootY) / (b.h * SWING_STIFF_ROOT)
+                Math.hypot(bx0 - twinRootX, by0 - twinRootY) / (twinSpan * SWING_STIFF_ROOT)
               );
               const free = free0 * free0 * (3 - 2 * free0);
               const hanging =
                 -(p.ParamHairBack1 * 0.6 + p.ParamHairBack2 * 0.4) * swing.amp * asym +
-                this.fAzRad * (swing.follow ?? SWING_FOLLOW);
+                this.fBodyRollAtHead +
+                this.fHeadOwnRoll * (swing.follow ?? SWING_FOLLOW);
               const headRoll = Math.atan2(this.fSinHeadRoll, this.fCosHeadRoll);
               const theta = headRoll + (hanging - headRoll) * free;
-              this.rotate2DInPlace(x, y, rootX, rootY, theta);
-              const sx = this.tmpX - rootX,
-                sy = this.tmpY - rootY;
-              // The root moves as the hair it grows from does at that point (same depth as the side
-              // hair), so a full turn never pulls it out from under the head.
-              if (this.skull.active && this.skull.solid) {
-                this.placeOnCrown(rootX, rootY, rootX, rootY);
-              } else {
-                const role = this.skullRole;
-                this.skullRole = Role.HAIR_SIDE;
-                this.applyHairTransformInPlace(
-                  rootX,
-                  rootY,
-                  hairRootWeight(anchors.hairRoots, rootY, 0),
-                  ...SIDE_HAIR_DEPTH
-                );
-                this.skullRole = role;
-              }
-              x = this.tmpX + sx;
-              y = this.tmpY + sy;
+              this.rotate2DInPlace(x, y, twinRootX, twinRootY, theta);
+              x = twinLiveRootX + (this.tmpX - twinRootX);
+              y = twinLiveRootY + (this.tmpY - twinRootY);
               break;
             }
             x += sway1 * midW + sway2 * tipW + outwardBreath;
             y -= Math.abs(sway2) * 0.14 * tipW;
-            this.rotate2DCosSinInPlace(x, y, rootX, rootY, partRotCos, partRotSin);
+            this.rotate2DCosSinInPlace(x, y, twinRootX, twinRootY, partRotCos, partRotSin);
             if (part.meta.group === 'accessory') {
               // A ribbon tied to a hat or hair ornament: its knot rides with the crown, only the tails lag behind.
-              const d = Math.hypot(bx0 - rootX, by0 - rootY) / 140;
+              const d = Math.hypot(bx0 - twinRootX, by0 - twinRootY) / 140;
               const knot = d < 1 ? (1 - d) * (1 - d) : 0;
               this.applyHairTransformInPlace(
                 this.tmpX,
                 this.tmpY,
                 knot,
-                parallaxX * 0.5,
+                twinParallaxX * 0.5,
                 -0.11,
                 0.045
               );
             } else {
-              this.applyHeadTransformInPlace(this.tmpX, this.tmpY, parallaxX, -0.22, 0.045);
+              this.applyHeadTransformInPlace(this.tmpX, this.tmpY, twinParallaxX, -0.22, 0.045);
+              if (this.fHeadOwnRoll !== 0) {
+                const f0 = Math.min(
+                  1,
+                  Math.hypot(bx0 - twinRootX, by0 - twinRootY) / (twinSpan * SWING_STIFF_ROOT)
+                );
+                const free = f0 * f0 * (3 - 2 * f0);
+                this.rotate2DInPlace(
+                  this.tmpX,
+                  this.tmpY,
+                  twinLiveRootX,
+                  twinLiveRootY,
+                  -this.fHeadOwnRoll * 0.7 * free
+                );
+              }
             }
             x = this.tmpX;
             y = this.tmpY;
@@ -5523,21 +5660,28 @@ export class Live2DWebGLRenderer {
           case Role.HEAD_FIN: {
             const sideSign = isLeftPart ? 1 : -1;
             const squash = 1 + p.ParamCatEarBounce * 0.055;
-            y = finRootY + (y - finRootY) * squash;
-            if (catEarSkullFlex) {
-              const flex = Math.max(0, Math.min(1, (finRootY - by0) / this.poseSpan));
-              y = by0 + (y - by0) * flex;
+            const flex = evalCantileverFlexInto(
+              bx0,
+              by0,
+              finRootX,
+              finRootY,
+              finAxisX,
+              finAxisY,
+              finSpan,
+              EAR_DEAD_ZONE,
+              this.flexScratch
+            ).wMid;
+            y = finRootY + (y - finRootY) * (1 + (squash - 1) * flex);
+            if (this.skull.active) {
               // Pin the base, taper only the free tip of the receding ear. A headband ear is a
               // flat plate facing forward: turned away it narrows, turned toward the viewer it
               // keeps its width instead of swelling past it.
               const near = -this.fTurnX * sideSign * flex;
               x += (x - finRootX) * Math.min(0, near) * CAT_EAR_FAR_NARROW;
               y += (y - finRootY) * near * 0.085;
-              this.rotate2DInPlace(x, y, finRootX, finRootY, partCatEarPerk * flex);
-            } else {
-              this.rotate2DCosSinInPlace(x, y, finRootX, finRootY, partRotCos, partRotSin);
             }
-            x = finRootX + (this.tmpX - finRootX) * (1 + axFlat * sideSign * 0.09);
+            this.rotate2DInPlace(x, y, finRootX, finRootY, partCatEarPerk * flex);
+            x = finRootX + (this.tmpX - finRootX) * (1 + axFlat * sideSign * 0.09 * flex);
             y = this.tmpY;
             this.applyHeadTransformInPlace(x, y, -0.14, 0.1, 0.05);
             x = this.tmpX;
@@ -6028,6 +6172,42 @@ export class Live2DWebGLRenderer {
             break;
           }
           case Role.HAIR_SIDE: {
+            if (tuftFrame) {
+              const flex = evalCantileverFlexInto(
+                bx0,
+                by0,
+                tuftFrame.rootX,
+                tuftFrame.rootY,
+                tuftFrame.axisX,
+                tuftFrame.axisY,
+                tuftFrame.axialSpan,
+                TUFT_DEAD_ZONE,
+                this.flexScratch
+              );
+              const theta = evalTuftTorque(
+                tuftFrame.axisX,
+                tuftFrame.axisY,
+                flex.wMid,
+                flex.wTip,
+                0.1 * p.ParamHairSide1,
+                0.14 * p.ParamHairSide2,
+                0.08 * p.ParamCatEarBounce + 0.02 * (breath - 0.5)
+              );
+              this.rotate2DInPlace(x, y, tuftFrame.rootX, tuftFrame.rootY, theta);
+              const sideSign = isLeftPart ? 1 : -1;
+              const parallaxX = 0.76 + axFlat * sideSign * 0.12;
+              this.applyHairTransformInPlace(
+                this.tmpX,
+                this.tmpY,
+                hairRootWeight(anchors.hairRoots, tuftFrame.rootY, 0),
+                parallaxX,
+                0.76,
+                0.05
+              );
+              x = this.tmpX;
+              y = this.tmpY;
+              break;
+            }
             if (this.renderConfig.frontHairUnified) {
               this.frontHairInPlace(
                 x,
@@ -6071,6 +6251,40 @@ export class Live2DWebGLRenderer {
             break;
           }
           case Role.HAIR_BANGS: {
+            if (tuftFrame) {
+              const flex = evalCantileverFlexInto(
+                bx0,
+                by0,
+                tuftFrame.rootX,
+                tuftFrame.rootY,
+                tuftFrame.axisX,
+                tuftFrame.axisY,
+                tuftFrame.axialSpan,
+                TUFT_DEAD_ZONE,
+                this.flexScratch
+              );
+              const theta = evalTuftTorque(
+                tuftFrame.axisX,
+                tuftFrame.axisY,
+                flex.wMid,
+                flex.wTip,
+                0.11 * p.ParamHairFront,
+                0.15 * (0.55 * p.ParamHairSide2 + 0.45 * p.ParamHairFront),
+                0.08 * p.ParamCatEarBounce + 0.02 * (breath - 0.5)
+              );
+              this.rotate2DInPlace(x, y, tuftFrame.rootX, tuftFrame.rootY, theta);
+              this.applyHairTransformInPlace(
+                this.tmpX,
+                this.tmpY,
+                hairRootWeight(anchors.hairRoots, tuftFrame.rootY, 0),
+                0.88,
+                0.82,
+                0.05
+              );
+              x = this.tmpX;
+              y = this.tmpY;
+              break;
+            }
             if (this.renderConfig.frontHairUnified) {
               this.frontHairInPlace(
                 x,
@@ -6092,13 +6306,9 @@ export class Live2DWebGLRenderer {
               : v;
             const tipW = Math.pow(Math.max(0, (gv - 0.18) / 0.82), 1.65);
             const phaseScale = 1 + strandLag * 0.4;
-            x +=
-              p.ParamHairFront *
-              15 *
-              tipW *
-              phaseScale *
-              (this.skull.active ? this.skull.strandWeight(bx0, by0) : 1);
-            y -= Math.abs(p.ParamHairFront) * 2.8 * tipW;
+            const free = this.skull.active ? this.skull.strandWeight(bx0, by0) : 1;
+            x += p.ParamHairFront * 15 * tipW * phaseScale * free;
+            y -= Math.abs(p.ParamHairFront) * 2.8 * tipW * free;
             this.applyHairTransformInPlace(
               x,
               y,

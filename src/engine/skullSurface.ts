@@ -222,6 +222,7 @@ function hairKindOf(role: RigRole): HairKind | null {
   switch (role) {
     case Role.HAIR_BANGS:
     case Role.CAT_EAR:
+    case Role.HEAD_FIN:
       return 'bangs';
     case Role.HAIR_SIDE:
       return 'side';
@@ -230,7 +231,6 @@ function hairKindOf(role: RigRole): HairKind | null {
     case Role.TWINTAIL:
       return 'back';
     case Role.AHOGE:
-    case Role.HEAD_FIN:
     case Role.MAID_HEADDRESS:
     case Role.PROP_HEAD:
       return 'headwear';

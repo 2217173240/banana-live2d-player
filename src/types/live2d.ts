@@ -194,6 +194,12 @@ export interface Live2DPartMeta {
   /** A strand of back hair that bends along its own centre line, root still, tip swinging most. */
   strand?: StrandSpec;
   /**
+   * Optional hair deformation regime for `hair_bangs` and `hair_side` parts:
+   * `'tuft'` runs a 360° root-anchored cantilever beam (also auto-enabled when omitted with
+   * `pivotRelY > 0.70`); `'hang'` forces standard downward-hanging hair sway.
+   */
+  hairMode?: 'hang' | 'tuft';
+  /**
    * Long hanging hair (a twintail) that swings as one piece from its root. Without it a
    * twintail turns rigidly with the head, which flings a long one sideways on a head tilt.
    * With it the root rides the head while the strand turns about the root by the hair pendulum

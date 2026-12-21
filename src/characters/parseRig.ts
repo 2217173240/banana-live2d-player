@@ -2014,7 +2014,7 @@ const VALID_GRIP_MODES = new Set<PartGripMode>(['blend', 'rigid', 'pendulum']);
 const VALID_Z_ANCHOR_KEYS = new Set(['above', 'below']);
 
 function partFingerprint(p: Live2DPartMeta): string {
-  return `${p.id}:${p.group}:${p.zIndex}:${p.bounds.x},${p.bounds.y},${p.bounds.w},${p.bounds.h}:${p.pivot[0].toFixed(1)},${p.pivot[1].toFixed(1)}:${p.meshCols}x${p.meshRows}:${p.src}:${p.clipBy ?? ''}${p.clipInvert ? ':inv' : ''}${p.maskOnly ? ':maskonly' : ''}${p.ledGlow === undefined ? '' : ':led(' + Number(p.ledGlow) + ')'}${p.blend ? `:${p.blend}` : ''}${p.roleAs ? `:as(${p.roleAs})` : ''}${p.grip ? `:${p.grip.part}@${p.grip.at.join(',')}${p.grip.mode ? `:${p.grip.mode}` : ''}${p.grip.at2 ? `@2(${p.grip.part2 ?? p.grip.part}@${p.grip.at2.join(',')})` : ''}` : ''}${p.zAnchor ? `:za(${p.zAnchor.above ?? ''}|${p.zAnchor.below ?? ''})` : ''}${p.angleOpacity ? `:ao(${JSON.stringify(p.angleOpacity)})` : ''}${p.role ? `:r(${p.role})` : ''}${p.side ? `:s(${p.side})` : ''}${p.mesh ? `:m(${p.mesh.hash})` : ''}${p.drape ? `:d(${p.drape.cols}x${p.drape.rows}:${p.drape.amp ?? ''}:${p.drape.weights.reduce((h, w, k) => (h * 31 + Math.round(w * 255) + k) % 1000000007, 7)})` : ''}${p.followBody ? `:fb(${p.followBody})` : ''}${p.headAnchor ? `:ha(${p.headAnchor.kind}@${p.headAnchor.at.join(',')})` : ''}${p.strandGroup !== undefined ? `:sg(${p.strandGroup})` : ''}${p.globeLayer ? `:gl(${p.globeLayer})` : ''}${p.strand ? `:st(${JSON.stringify(p.strand)})` : ''}${p.swing ? `:sw(${JSON.stringify(p.swing)})` : ''}`;
+  return `${p.id}:${p.group}:${p.zIndex}:${p.bounds.x},${p.bounds.y},${p.bounds.w},${p.bounds.h}:${p.pivot[0].toFixed(1)},${p.pivot[1].toFixed(1)}:${p.meshCols}x${p.meshRows}:${p.src}:${p.clipBy ?? ''}${p.clipInvert ? ':inv' : ''}${p.maskOnly ? ':maskonly' : ''}${p.ledGlow === undefined ? '' : ':led(' + Number(p.ledGlow) + ')'}${p.blend ? `:${p.blend}` : ''}${p.roleAs ? `:as(${p.roleAs})` : ''}${p.grip ? `:${p.grip.part}@${p.grip.at.join(',')}${p.grip.mode ? `:${p.grip.mode}` : ''}${p.grip.at2 ? `@2(${p.grip.part2 ?? p.grip.part}@${p.grip.at2.join(',')})` : ''}` : ''}${p.zAnchor ? `:za(${p.zAnchor.above ?? ''}|${p.zAnchor.below ?? ''})` : ''}${p.angleOpacity ? `:ao(${JSON.stringify(p.angleOpacity)})` : ''}${p.role ? `:r(${p.role})` : ''}${p.side ? `:s(${p.side})` : ''}${p.mesh ? `:m(${p.mesh.hash})` : ''}${p.drape ? `:d(${p.drape.cols}x${p.drape.rows}:${p.drape.amp ?? ''}:${p.drape.weights.reduce((h, w, k) => (h * 31 + Math.round(w * 255) + k) % 1000000007, 7)})` : ''}${p.followBody ? `:fb(${p.followBody})` : ''}${p.headAnchor ? `:ha(${p.headAnchor.kind}@${p.headAnchor.at.join(',')})` : ''}${p.strandGroup !== undefined ? `:sg(${p.strandGroup})` : ''}${p.globeLayer ? `:gl(${p.globeLayer})` : ''}${p.strand ? `:st(${JSON.stringify(p.strand)})` : ''}${p.hairMode ? `:hm(${p.hairMode})` : ''}${p.swing ? `:sw(${JSON.stringify(p.swing)})` : ''}`;
 }
 
 /** What the loaded rig offers, for the viewer to show the matching switches: read from its part names and sections. */
@@ -2574,6 +2574,20 @@ export function parseRigManifest(
       if (!(f >= 0 && f <= 1))
         throw new Error(`Invalid "parts[${idx}].followBody" (${id}): expected 0..1, got ${f}`);
       if (f > 0) meta.followBody = f;
+    }
+    if (entry.hairMode !== undefined) {
+      const hm = entry.hairMode;
+      if (hm !== 'hang' && hm !== 'tuft') {
+        throw new Error(
+          `Invalid "parts[${idx}].hairMode" (${id}): expected "hang" or "tuft", got ${JSON.stringify(hm)}`
+        );
+      }
+      if (resolvedRole !== Role.HAIR_BANGS && resolvedRole !== Role.HAIR_SIDE) {
+        throw new Error(
+          `Invalid "parts[${idx}].hairMode" (${id}): only supported on hair_bangs or hair_side roles (got "${resolvedRole}")`
+        );
+      }
+      meta.hairMode = hm;
     }
     if (entry.swing !== undefined) {
       const sw = entry.swing;
