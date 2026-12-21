@@ -32,7 +32,7 @@ import {
   headDeformerMayCarry,
   isRigRole,
   resolveRole,
-  roleFromName,
+  type RigRole,
 } from '../engine/rigRoles.ts';
 import { readAngleFade } from '../engine/angleFade.ts';
 import { buildStrands } from '../engine/strandBend.ts';
@@ -2399,6 +2399,28 @@ export function parseRigManifest(
       pivotPx = [rawPivot[0] * canvasWidth, rawPivot[1] * canvasHeight];
     }
 
+    let declaredRole: RigRole | undefined;
+    if (entry.role !== undefined) {
+      if (!isRigRole(entry.role)) {
+        throw new Error(
+          `Invalid "parts[${idx}].role" (${id}): unknown role ${JSON.stringify(entry.role)}; expected one of ${ROLE_NAMES.join(', ')}`
+        );
+      }
+      declaredRole = entry.role;
+    }
+    let roleAs: 'face_base' | undefined;
+    if (entry.roleAs !== undefined) {
+      if (entry.roleAs !== 'face_base')
+        throw new Error(`Invalid roleAs on part "${id}": expected "face_base"`);
+      roleAs = 'face_base';
+    }
+    const resolvedRole = resolveRole({
+      id,
+      group: groupRaw,
+      role: declaredRole,
+      roleAs,
+    }).role;
+
     const meta: Live2DPartMeta = {
       id,
       name,
@@ -2412,8 +2434,7 @@ export function parseRigManifest(
       src,
       bounds,
       visible: entry.visible !== false,
-      // Read by name on purpose: a layer its parameter shows and hides is recognised by its id.
-      opacity: authoredOpacity(roleFromName(id, groupRaw).role, entry.opacity),
+      opacity: authoredOpacity(resolvedRole, entry.opacity),
     };
     if (typeof entry.clipBy === 'string' && entry.clipBy.length > 0) {
       meta.clipBy = entry.clipBy;
@@ -2439,10 +2460,8 @@ export function parseRigManifest(
         throw new Error(`Invalid rideHead on part "${id}": expected true or false`);
       if (entry.rideHead) meta.rideHead = true;
     }
-    if (entry.roleAs !== undefined) {
-      if (entry.roleAs !== 'face_base')
-        throw new Error(`Invalid roleAs on part "${id}": expected "face_base"`);
-      meta.roleAs = 'face_base';
+    if (roleAs !== undefined) {
+      meta.roleAs = roleAs;
     }
     if (entry.grip !== undefined) {
       const grip = entry.grip;
@@ -2492,15 +2511,7 @@ export function parseRigManifest(
         ...(at2 !== undefined ? { at2 } : {}),
         ...(part2 !== undefined ? { part2 } : {}),
       };
-      const isPendant =
-        resolveRole({
-          id,
-          group: groupRaw,
-          role: isRigRole(entry.role) ? entry.role : undefined,
-          side:
-            entry.side === 'L' || entry.side === 'R' || entry.side === 'C' ? entry.side : undefined,
-          roleAs: meta.roleAs,
-        }).role === Role.PENDANT;
+      const isPendant = resolvedRole === Role.PENDANT;
       const effectiveMode = resolveEffectiveGripMode(parsedGrip, isPendant);
       if (
         part === id ||
@@ -2515,13 +2526,8 @@ export function parseRigManifest(
     }
     if (entry.angleOpacity !== undefined)
       meta.angleOpacity = readAngleFade(entry.angleOpacity, `parts[${idx}].angleOpacity`);
-    if (entry.role !== undefined) {
-      if (!isRigRole(entry.role)) {
-        throw new Error(
-          `Invalid "parts[${idx}].role" (${id}): unknown role ${JSON.stringify(entry.role)}; expected one of ${ROLE_NAMES.join(', ')}`
-        );
-      }
-      meta.role = entry.role;
+    if (declaredRole !== undefined) {
+      meta.role = declaredRole;
     }
     if (entry.side !== undefined) {
       if (entry.side !== 'L' && entry.side !== 'R' && entry.side !== 'C') {

@@ -2078,7 +2078,9 @@ export class Live2DWebGLRenderer {
         : [],
       fringe: newParts.filter((p) => p.role === Role.HAIR_BANGS),
       pout: newParts.filter((p) => p.role === Role.MOUTH_POUT),
-      cavity: newParts.filter((p) => p.role === Role.MOUTH_CAVITY && !p.cavityTongue),
+      cavity: newParts.filter(
+        (p) => p.role === Role.MOUTH_CAVITY && !p.cavityTongue && !p.meta.maskOnly
+      ),
       tongue: newParts.filter((p) => p.role === Role.MOUTH_TONGUE || p.cavityTongue),
       tongueOut: newParts.filter((p) => p.role === Role.MOUTH_TONGUE_OUT),
       backHairCasters: newParts.filter(
@@ -3973,7 +3975,7 @@ export class Live2DWebGLRenderer {
     this.look[3] = eyeGaze(p.ParamEyeBallY, p.ParamEyeBallDiffY, false);
     this.fStarry = Math.max(0, Math.min(1, p.ParamEyeStarry));
     // A tongue on its way out parts the lips unless a dedicated mouth_tongue_out layer supports closed blep.
-    const hasVisibleTongueOut = this.layers.tongueOut.some((part) => ownAlpha(part) > 0);
+    const hasVisibleTongueOut = this.layers.tongueOut.some((part) => isDrawn(ownAlpha(part)));
     this.tongue.set(p.ParamMouthTongueOut, hasVisibleTongueOut);
     const mp = this.mouthProfile;
     this.fMouthOpen = Math.max(unit01(p.ParamMouthOpenY), this.tongue.mouthOpenFloor) * mp.openGain;
@@ -6728,13 +6730,15 @@ export class Live2DWebGLRenderer {
         if (visibleMask) {
           if (!this.skull.active) {
             this.setStencilTest(true);
-            gl.clear(gl.STENCIL_BUFFER_BIT);
-            this.setColorMask(false);
-            gl.stencilFunc(gl.ALWAYS, 1, 0xff);
-            gl.stencilOp(gl.KEEP, gl.KEEP, gl.REPLACE);
-            this.drawPartMesh(maskPart, 1, 0, 0, 0, 2);
-
-            this.setColorMask(true);
+            if (lastMask !== maskPart) {
+              gl.clear(gl.STENCIL_BUFFER_BIT);
+              this.setColorMask(false);
+              gl.stencilFunc(gl.ALWAYS, 1, 0xff);
+              gl.stencilOp(gl.KEEP, gl.KEEP, gl.REPLACE);
+              this.drawPartMesh(maskPart, 1, 0, 0, 0, 2);
+              this.setColorMask(true);
+              lastMask = maskPart;
+            }
             gl.stencilFunc(inverse ? gl.NOTEQUAL : gl.EQUAL, 1, 0xff);
             gl.stencilOp(gl.KEEP, gl.KEEP, gl.KEEP);
             this.drawPartMesh(
@@ -6815,7 +6819,7 @@ export class Live2DWebGLRenderer {
       const backShadow = this.renderConfig.backHairShadow;
       if (backShadow && part === layers.backHairLast && layers.backHairCasters.length) {
         const depth = light ? backShadow.depth : undefined;
-        if (light?.softCast) lastMask = null;
+        lastMask = null;
         this.drawCastShadow(
           layers.backHairUnder,
           layers.backHairCasters,
@@ -6845,7 +6849,7 @@ export class Live2DWebGLRenderer {
       // body and only on it, so the jaw and the side locks shade the neck as the head turns.
       const neckShadow = light ? this.renderConfig.neckShadow : undefined;
       if (neckShadow && part.role === Role.BODY_INNER && layers.backHairCasters.length) {
-        if (light?.softCast) lastMask = null;
+        lastMask = null;
         this.drawCastShadow(
           [part],
           layers.backHairCasters,
@@ -6873,8 +6877,8 @@ export class Live2DWebGLRenderer {
       if (part.role === Role.FACE_BASE && fringe.active) {
         const shadow = this.renderConfig.bangsShadow;
         const joined = shadow.singleLayer;
+        lastMask = null;
         if (joined) {
-          lastMask = null;
           this.beginMask(displayW, displayH);
         } else {
           this.setStencilTest(true);
@@ -6952,10 +6956,10 @@ export class Live2DWebGLRenderer {
           );
         }
         const through = this.renderConfig.sideHairThrough;
+        lastMask = null;
         if (through !== undefined) {
           // Reuse the mask so tips show through wisps in proportion to their
           // coverage. Draw the fringe last just as in the color pass.
-          lastMask = null;
           this.beginMask(displayW, displayH);
           const angle = 1 - 0.58 * smoothstep01(0.26, 0.95, Math.abs(this.fTurnX));
           for (const strand of layers.backHairCasters) {
