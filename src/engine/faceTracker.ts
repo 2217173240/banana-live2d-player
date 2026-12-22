@@ -4,12 +4,14 @@ import type {
   ParamId,
   ParamValues,
   TrackingTelemetry,
+  WebcamFpsLimit,
 } from '../types/live2d.ts';
 import { OneEuroFilter } from './bezierWarp.ts';
 import { computeEyeAndGazeParams } from './petFaceCompensation.ts';
 import { fineMouthFromTracking } from './trackingMouth.ts';
 import { computeArkitMouthCheekParams } from './arkitMouthCheek.ts';
 import { wrapAngleDeltaDeg } from './iphoneTracker.ts';
+import { normalizeWebcamFpsLimit } from './webcamFramePacing.ts';
 
 interface CalibrationOffsets {
   yaw: number;
@@ -48,6 +50,27 @@ function clamp(v: number, lo: number, hi: number): number {
 interface FaceTrackerRuntimeState {
   attachSeq: number;
   rvfcToken: number;
+  captureFpsLimit: WebcamFpsLimit;
+  /** Frame rate last requested from the live camera track, or null when none is confirmed. */
+  requestedCaptureFps: number | null;
+  applyFpsToken: number;
+  applyingCaptureFpsStream: MediaStream | null;
+  applyingCaptureFpsPromise: Promise<void> | null;
+  /** Camera frames per second that reach the page, 0 until a full measuring window has passed. */
+  cameraFps: number;
+  cameraFpsFrames: number;
+  cameraFpsSince: number;
+  lastCameraFrameAt: number;
+  /** Aspect ratio of the frames the position baseline belongs to, 0 before the first pose. */
+  poseAspect: number;
+  /** Parameters handed to the host, moving from `blendFrom` to the newest detection. */
+  shown: Partial<ParamValues>;
+  blendFrom: Partial<ParamValues>;
+  blendStartMs: number;
+  blendMs: number;
+  /** Average time between detections, 0 before the first gap. */
+  detectionGapMs: number;
+  lastCallMs: number;
 }
 
 const faceTrackerRuntimeStates = new WeakMap<WebcamFaceTracker, FaceTrackerRuntimeState>();
@@ -55,16 +78,119 @@ const faceTrackerRuntimeStates = new WeakMap<WebcamFaceTracker, FaceTrackerRunti
 function getFaceTrackerRuntimeState(tracker: WebcamFaceTracker): FaceTrackerRuntimeState {
   let state = faceTrackerRuntimeStates.get(tracker);
   if (!state) {
-    state = { attachSeq: 0, rvfcToken: 0 };
+    state = {
+      attachSeq: 0,
+      rvfcToken: 0,
+      captureFpsLimit: 0,
+      requestedCaptureFps: null,
+      applyFpsToken: 0,
+      applyingCaptureFpsStream: null,
+      applyingCaptureFpsPromise: null,
+      cameraFps: 0,
+      cameraFpsFrames: 0,
+      cameraFpsSince: -1,
+      lastCameraFrameAt: -1,
+      poseAspect: 0,
+      shown: {},
+      blendFrom: {},
+      blendStartMs: 0,
+      blendMs: 0,
+      detectionGapMs: 0,
+      lastCallMs: 0,
+    };
     faceTrackerRuntimeStates.set(tracker, state);
   }
   return state;
 }
 
-function createIdleTelemetry(active: boolean, fps: number): TrackingTelemetry {
+/** Camera rate to ask for: only a 30 FPS cap keeps the camera at 30, 60 and unlimited ask for 60. */
+function captureFpsFor(limit: WebcamFpsLimit): number {
+  return limit === 30 ? 30 : 60;
+}
+
+function createCameraConstraints(captureFps: number): MediaTrackConstraints {
+  const constraints: MediaTrackConstraints = {
+    width: { ideal: 640 },
+    height: { ideal: 480 },
+    facingMode: 'user',
+    frameRate: { ideal: captureFps },
+  };
+  if (captureFps > 30) {
+    // Many webcams only reach 60 FPS at 720p, where the ideal size alone would still pick
+    // 640x480 at 30. An advanced set is skipped, not rejected, when the camera cannot meet it.
+    constraints.advanced = [
+      {
+        width: { min: 640, max: 1920 },
+        height: { min: 480, max: 1080 },
+        frameRate: { min: 50 },
+      },
+    ];
+  }
+  return constraints;
+}
+
+function resetCameraFps(state: FaceTrackerRuntimeState): void {
+  state.cameraFps = 0;
+  state.cameraFpsFrames = 0;
+  state.cameraFpsSince = -1;
+  state.lastCameraFrameAt = -1;
+}
+
+function measureCameraFps(state: FaceTrackerRuntimeState, now: number, frames: number): void {
+  state.lastCameraFrameAt = performance.now();
+  const elapsed = now - state.cameraFpsSince;
+  const counted = frames - state.cameraFpsFrames;
+  if (state.cameraFpsSince >= 0 && elapsed >= 0 && elapsed < 1000 && counted >= 0) return;
+  // A longer gap is a hidden tab or a stalled camera, not a slow one: start a new window.
+  if (state.cameraFpsSince >= 0 && elapsed >= 1000 && elapsed <= 2000 && counted > 0) {
+    state.cameraFps = Math.round((counted * 1000) / elapsed);
+  }
+  state.cameraFpsSince = now;
+  state.cameraFpsFrames = frames;
+}
+
+/** Longest gap between detections that is still filled in; a longer one would only add delay. */
+const MAX_BLEND_MS = 100;
+
+/**
+ * Starts moving the shown parameters to a new detection, over the average time between detections:
+ * the last gap alone is uneven, and ending early would hold the head still for a frame. A host
+ * that draws no frame between two detections gets each one at once, with no added delay.
+ */
+function startBlend(
+  state: FaceTrackerRuntimeState,
+  previousDetectionMs: number,
+  previousCallMs: number,
+  now: number
+): void {
+  const gap = Math.min(now - previousDetectionMs, MAX_BLEND_MS);
+  state.detectionGapMs = state.detectionGapMs
+    ? state.detectionGapMs + (gap - state.detectionGapMs) * 0.2
+    : gap;
+  state.blendFrom = { ...state.shown };
+  state.blendStartMs = previousCallMs;
+  state.blendMs = previousCallMs > previousDetectionMs ? state.detectionGapMs : 0;
+}
+
+function stepBlend(
+  state: FaceTrackerRuntimeState,
+  target: Partial<ParamValues>,
+  now: number
+): Partial<ParamValues> {
+  const progress = state.blendMs > 0 ? clamp((now - state.blendStartMs) / state.blendMs, 0, 1) : 1;
+  for (const key of Object.keys(target) as ParamId[]) {
+    const to = target[key] as number;
+    const from = state.blendFrom[key] ?? to;
+    state.shown[key] = progress === 1 ? to : from + (to - from) * progress;
+  }
+  return state.shown;
+}
+
+function createIdleTelemetry(active: boolean, fps: number, cameraFps?: number): TrackingTelemetry {
   return {
     active,
     fps,
+    ...(cameraFps === undefined ? {} : { cameraFps }),
     faceDetected: false,
     confidence: 0,
     headYaw: 0,
@@ -375,6 +501,7 @@ export class WebcamFaceTracker {
   ): Promise<void> {
     this.stop();
     const session = this.sessionSeq;
+    const state = getFaceTrackerRuntimeState(this);
     this.video = videoEl;
 
     try {
@@ -384,12 +511,9 @@ export class WebcamFaceTracker {
 
       const cameraPromise = navigator.mediaDevices
         .getUserMedia({
-          video: {
-            width: { ideal: 640 },
-            height: { ideal: 480 },
-            facingMode: 'user',
-            frameRate: { ideal: 30 },
-          },
+          // Always open at 30: a 60 FPS preference here could pick another device, such as a virtual
+          // camera. The rate is raised below, on the camera that was chosen.
+          video: createCameraConstraints(30),
           audio: false,
         })
         .then(async (stream) => {
@@ -417,7 +541,9 @@ export class WebcamFaceTracker {
             onEnded?.();
             return;
           }
+          state.requestedCaptureFps = 30;
           await this.attachVideo(this.video ?? videoEl);
+          if (session === this.sessionSeq) void this.applyCaptureFps();
         });
 
       const landmarkerPromise = this.initLandmarker(session);
@@ -434,6 +560,90 @@ export class WebcamFaceTracker {
       this.stop();
       throw err;
     }
+  }
+
+  /**
+   * Sets the frame rate cap for the camera, now if it is running and otherwise on `start()`. `30` captures at 30 FPS; `60` and `0` (unlimited) capture at 60 FPS where the camera
+   * supports it. Never rejects: a camera that refuses the change keeps its current mode.
+   */
+  public async setCaptureFpsLimit(limit: WebcamFpsLimit): Promise<void> {
+    getFaceTrackerRuntimeState(this).captureFpsLimit = normalizeWebcamFpsLimit(limit);
+    await this.applyCaptureFps();
+  }
+
+  private async applyCaptureFps(): Promise<void> {
+    const state = getFaceTrackerRuntimeState(this);
+    const stream = this.stream;
+    if (!stream) return;
+    if (state.applyingCaptureFpsPromise && state.applyingCaptureFpsStream === stream) {
+      await state.applyingCaptureFpsPromise;
+      return;
+    }
+
+    const token = ++state.applyFpsToken;
+    let done = false;
+    const run = (async () => {
+      try {
+        while (this.stream === stream) {
+          const captureFps = captureFpsFor(state.captureFpsLimit);
+          if (state.requestedCaptureFps === captureFps) return;
+          const track = stream.getVideoTracks()[0];
+          if (!track || typeof track.applyConstraints !== 'function') return;
+          state.requestedCaptureFps = captureFps;
+          let failed = false;
+          try {
+            await track.applyConstraints(createCameraConstraints(captureFps));
+          } catch {
+            failed = true;
+            // Forget the request so that choosing the cap again retries it.
+            if (this.stream === stream && state.requestedCaptureFps === captureFps) {
+              state.requestedCaptureFps = null;
+            }
+          }
+          if (this.stream !== stream) return;
+          resetCameraFps(state);
+          // Exit on failure unless a newer cap arrived mid-flight; converge to the latest target.
+          if (failed && captureFpsFor(state.captureFpsLimit) === captureFps) return;
+        }
+      } finally {
+        done = true;
+        if (state.applyFpsToken === token) {
+          state.applyingCaptureFpsPromise = null;
+          state.applyingCaptureFpsStream = null;
+        }
+      }
+    })();
+    if (!done && state.applyFpsToken === token) {
+      state.applyingCaptureFpsStream = stream;
+      state.applyingCaptureFpsPromise = run;
+    }
+    await run;
+  }
+
+  /** Measured input rate, or the rate the track reports until the first measurement is in. */
+  private readCameraFps(): number | undefined {
+    const { cameraFps, lastCameraFrameAt } = getFaceTrackerRuntimeState(this);
+    if (lastCameraFrameAt >= 0 && performance.now() - lastCameraFrameAt > 2000) return 0;
+    if (cameraFps > 0) return cameraFps;
+    const reported = this.stream?.getVideoTracks?.()[0]?.getSettings?.().frameRate;
+    return reported && Number.isFinite(reported) ? Math.round(reported) : undefined;
+  }
+
+  /**
+   * Moves the position baseline to a new framing. Another camera mode can crop the picture
+   * differently, which changes the estimated distance although the user did not move.
+   */
+  private rebasePosition(raw: { x: number; y: number; z: number }): void {
+    const cal = this.calibration;
+    const last = this.lastRawPose;
+    if (!cal.posZ) return;
+    const oldDist = Math.abs(cal.posZ);
+    // Without a pose from the old framing, take the current position as neutral.
+    const known = Boolean(last.posZ);
+    cal.posZ = known ? (raw.z * cal.posZ) / (last.posZ as number) : raw.z;
+    const scale = known ? Math.abs(cal.posZ) / oldDist : 0;
+    if (cal.posX !== undefined) cal.posX = raw.x - (last.posX - cal.posX) * scale;
+    if (cal.posY !== undefined) cal.posY = raw.y - (last.posY - cal.posY) * scale;
   }
 
   public async attachVideo(videoEl: HTMLVideoElement): Promise<void> {
@@ -478,11 +688,21 @@ export class WebcamFaceTracker {
     }
   }
 
+  private clearPose(): void {
+    this.smoothed = {};
+    const state = getFaceTrackerRuntimeState(this);
+    state.shown = {};
+    state.blendFrom = {};
+    state.blendStartMs = 0;
+    state.blendMs = 0;
+    state.detectionGapMs = 0;
+  }
+
   private clearFrameHistory(): void {
     this.latestLandmarks = [];
     this.lastTelemetry = null;
     this.filters.clear();
-    this.smoothed = {};
+    this.clearPose();
     this.hasPoseSample = false;
     this.frameCounter = 0;
     this.currentFps = 0;
@@ -529,7 +749,14 @@ export class WebcamFaceTracker {
 
   public stop(): void {
     this.sessionSeq++;
-    getFaceTrackerRuntimeState(this).attachSeq += 1;
+    const state = getFaceTrackerRuntimeState(this);
+    state.attachSeq += 1;
+    state.requestedCaptureFps = null;
+    state.applyFpsToken += 1;
+    state.applyingCaptureFpsStream = null;
+    state.applyingCaptureFpsPromise = null;
+    state.poseAspect = 0;
+    state.lastCallMs = 0;
     this.running = false;
     this.pendingCalibration = null;
     this.clearVideoFrameWatcher();
@@ -615,6 +842,7 @@ export class WebcamFaceTracker {
   }
 
   private resetVideoFrameDedupe(): void {
+    resetCameraFps(getFaceTrackerRuntimeState(this));
     this.lastVideoTime = -1;
     this.discardedThrough = -1;
     this.videoFrameSeq = 0;
@@ -627,9 +855,15 @@ export class WebcamFaceTracker {
     if (typeof video.requestVideoFrameCallback !== 'function') return;
     const state = getFaceTrackerRuntimeState(this);
     const tok = ++state.rvfcToken;
-    const onFrame = () => {
+    const onFrame = (now?: number, metadata?: VideoFrameCallbackMetadata) => {
       if (tok !== state.rvfcToken || this.videoFrameVideo !== video) return;
       this.videoFrameSeq += 1;
+      // presentedFrames also counts frames whose callback a busy main thread missed.
+      measureCameraFps(
+        state,
+        now ?? performance.now(),
+        metadata?.presentedFrames ?? this.videoFrameSeq
+      );
       try {
         this.videoFrameCallbackId = video.requestVideoFrameCallback(onFrame);
       } catch {
@@ -666,6 +900,10 @@ export class WebcamFaceTracker {
     return this.running;
   }
 
+  /**
+   * Call once per drawn frame. Detections arrive at the camera rate, so between two of them the
+   * parameters move toward the newest one instead of holding still and then jumping.
+   */
   public step(
     config: FaceTrackingConfig,
     options?: { petEyeCompensation?: boolean }
@@ -705,7 +943,7 @@ export class WebcamFaceTracker {
       this.lastVideoFrameSeq = -1;
       this.latestLandmarks = [];
       this.lastTelemetry = null;
-      this.smoothed = {};
+      this.clearPose();
       return {
         params: null,
         telemetry: createIdleTelemetry(this.running, this.running ? this.currentFps : 0),
@@ -713,6 +951,9 @@ export class WebcamFaceTracker {
     }
 
     const now = performance.now();
+    const blend = getFaceTrackerRuntimeState(this);
+    const previousCallMs = blend.lastCallMs;
+    blend.lastCallMs = now;
     const usesVideoFrameWatcher = this.videoFrameVideo === this.video;
     const hasNewVideoFrame = usesVideoFrameWatcher
       ? this.videoFrameSeq !== this.lastVideoFrameSeq
@@ -721,19 +962,21 @@ export class WebcamFaceTracker {
       if (this.latestLandmarks.length === 0 || !this.lastTelemetry) {
         return {
           params: null,
-          telemetry: createIdleTelemetry(true, this.currentFps),
+          telemetry: createIdleTelemetry(true, this.currentFps, this.readCameraFps()),
         };
       }
       return {
-        params: Object.keys(this.smoothed).length ? this.smoothed : null,
+        params: Object.keys(this.smoothed).length ? stepBlend(blend, this.smoothed, now) : null,
         telemetry: {
           ...this.lastTelemetry,
           fps: this.currentFps,
+          cameraFps: this.readCameraFps(),
         },
       };
     }
 
     const dt = Math.min(Math.max((now - this.lastStepMs) / 1000, 0.004), 0.1);
+    startBlend(blend, this.lastStepMs, previousCallMs, now);
     this.lastStepMs = now;
     this.lastVideoTime = this.video.currentTime;
     this.lastVideoFrameSeq = this.videoFrameSeq;
@@ -747,10 +990,10 @@ export class WebcamFaceTracker {
     } catch {
       this.latestLandmarks = [];
       this.lastTelemetry = null;
-      this.smoothed = {};
+      this.clearPose();
       return {
         params: null,
-        telemetry: createIdleTelemetry(true, this.currentFps),
+        telemetry: createIdleTelemetry(true, this.currentFps, this.readCameraFps()),
       };
     }
 
@@ -768,10 +1011,10 @@ export class WebcamFaceTracker {
     if (!hasFace) {
       this.latestLandmarks = [];
       this.lastTelemetry = null;
-      this.smoothed = {};
+      this.clearPose();
       return {
         params: null,
-        telemetry: createIdleTelemetry(true, this.currentFps),
+        telemetry: createIdleTelemetry(true, this.currentFps, this.readCameraFps()),
       };
     }
 
@@ -802,6 +1045,12 @@ export class WebcamFaceTracker {
         if (Number.isFinite(mat[13])) rawPosY = trans.y;
         if (Number.isFinite(mat[14]) && mat[14] !== 0) {
           rawPosZ = trans.z;
+          const state = getFaceTrackerRuntimeState(this);
+          const aspect = this.video.videoWidth / this.video.videoHeight;
+          if (state.poseAspect > 0 && Math.abs(aspect / state.poseAspect - 1) > 0.02) {
+            this.rebasePosition({ x: rawPosX, y: rawPosY, z: trans.z });
+          }
+          state.poseAspect = aspect;
           // Auto-baseline initial seating depth on the first valid matrix frame so startup stays neutral at 0.
           if (this.calibration.posZ === undefined) {
             this.calibration.posZ = rawPosZ;
@@ -884,6 +1133,7 @@ export class WebcamFaceTracker {
       confirmCalibration = pending.confirm;
       this.calibrateNeutral();
       this.filters.clear();
+      blend.blendFrom = {};
       eyeGaze = computeEyeAndGazeParams({
         ...eyeInput,
         calibrationGazeX: eyeGaze.rawGazeX,
@@ -1021,6 +1271,7 @@ export class WebcamFaceTracker {
     const telemetry: TrackingTelemetry = {
       active: true,
       fps: this.currentFps,
+      cameraFps: this.readCameraFps(),
       faceDetected: true,
       confidence: 0.97,
       headYaw: yawDeg,
@@ -1034,7 +1285,7 @@ export class WebcamFaceTracker {
     confirmCalibration?.(telemetry);
 
     return {
-      params: this.smoothed,
+      params: stepBlend(blend, this.smoothed, now),
       telemetry,
     };
   }
